@@ -20,37 +20,21 @@ HERE = pathlib.Path(__file__).resolve().parent
 DB   = HERE / "inventory.db"
 DPI  = 203                      # ZP450 native
 
-# (inches w, h). Measured against the real cabinets, not guessed:
-#   Akro-Mils 10144 small drawer face  2.25" W x 1.625" H
-#   Akro-Mils 10126 small drawer face  2.219" W x 1.563" H   (20 of them)
-#   Akro-Mils 10126 LARGE drawer face  4.563" W x 2.188" H   (6 of them)
-# 2.25x1.25 is the ubiquitous cheap roll and is EXACTLY the face width — no margin, and it
-# will overhang the moulded edge and the pull recess. 1.5x1 is the right default: 0.36"
-# clear each side, 0.31" top and bottom, and a ~21 mm QR which scans at any angle.
+# Label stock, (inches w, h). Pick a label that fits the FLAT part of a drawer front (the
+# area clear of the moulded edge and the pull recess), not the whole front: a label sized
+# to the front lands on the curve and lifts at the corners. A typical small parts drawer
+# front is about 2.2 x 1.6 in with a flat area near 1.8 x 0.6 in, so 1.5x0.5 is the default.
 SIZES = {
-    # Default is the stock actually on the shelf. 2x0.75 was the ideal shape and simply is
-    # not manufactured — the industry pair at that height is 2.25x0.75, which is exactly the
-    # drawer face width and so has no margin at all.
-    "1.5x0.5":   (1.5, 0.5),      # DEFAULT. 16 rolls in S1-C. QR 11.1mm @ 0.53mm/module
+    "1.5x0.5":   (1.5, 0.5),      # DEFAULT. QR 11.1mm @ 0.53mm/module
     "2x1":       (2.0, 1.0),      # the upgrade if the QR ever proves marginal: 21mm @ 1.0
     "1.75x0.75": (1.75, 0.75),
     "1.75x0.875": (1.75, 0.875),
-    "1.5x1":     (1.5, 1.0),      # fits the FACE but overhangs the flat area
-    "2x1":       (2.0, 1.0),
+    "1.5x1":     (1.5, 1.0),
     "1.25x1":    (1.25, 1.0),
-    "3x1":       (3.0, 1.0),      # the six LARGE drawers on the 10126
-    "2.25x1.25": (2.25, 1.25),    # other stock — too wide for these drawers
+    "3x1":       (3.0, 1.0),      # large drawers and bins
+    "2.25x1.25": (2.25, 1.25),    # common cheap roll: as wide as most small drawer fronts
 }
 DEFAULT_SIZE = "1.5x0.5"
-
-# Two different constraints, and only one of them is the drawer's outside dimension.
-# FACE is the whole drawer front. FLAT is the usable flat area once the moulded edge and
-# the pull recess are excluded — measured by the operator, 2026-08-26. A label sized to the
-# FACE lands on curvature and lifts at the corners; the FLAT is what actually matters.
-FACE = {"akro-44": (2.25, 1.625), "akro-26-small": (2.219, 1.563),
-        "akro-26-large": (4.563, 2.188)}
-FLAT = {"akro-44": (1.8, 0.6), "akro-26-small": (1.8, 0.6),
-        "akro-26-large": (4.0, 1.2)}   # large drawer flat is an estimate, unmeasured
 
 FONTS = ["C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]

@@ -76,6 +76,34 @@ textarea{font:inherit;width:100%;border-radius:10px;border:1px solid var(--rule)
 .lay-prev{display:grid;gap:3px;margin-top:8px}
 .lay-prev div{border:1px solid var(--rule);border-radius:4px;background:var(--surface);font-size:.7em;text-align:center;padding:2px 0}
 .bad-msg{color:#c0392b}
+/* cabinet designer */
+.des-size{display:flex;gap:8px}
+.des-size label{flex:1;margin-top:6px}
+.des-lib{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.dchip{display:inline-flex;align-items:center;gap:6px;padding:9px 10px;border:1px solid var(--rule);
+  border-radius:8px;background:var(--surface-2);font-size:13px;font-weight:600;touch-action:none;
+  user-select:none;-webkit-user-select:none;cursor:grab}
+.dchip i{font-style:normal;font-weight:400;opacity:.7}
+.dchip .dx{all:unset;cursor:pointer;padding:0 4px;opacity:.6}
+#desCanvasWrap{margin-top:10px;width:100%}
+#desCanvas{position:relative;margin:0 auto;border:2px solid var(--ink);border-radius:6px;
+  background-color:var(--surface);touch-action:none;
+  background-image:linear-gradient(var(--rule) 1px,transparent 1px),
+                   linear-gradient(90deg,var(--rule) 1px,transparent 1px)}
+.dblk{position:absolute;box-sizing:border-box;border:1px solid var(--brass);background:#c8963e33;
+  border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-size:11px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.dblk.sel{background:var(--brass);color:#fff}
+.dblk small{font-size:9px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:95%}
+.dghost{position:fixed;z-index:50;pointer-events:none;box-sizing:border-box;border:2px dashed var(--good);
+  background:#35e67d33;border-radius:4px;font-size:10px;display:flex;align-items:center;
+  justify-content:center;overflow:hidden}
+.dghost.bad{border-color:#c0392b;background:#c0392b33}
+.des-tools{display:flex;gap:6px;flex-wrap:wrap}
+.des-tools button{flex:1;width:auto}
+.fcab{position:relative;width:100%;margin:0 auto}
+.cell.fcell{position:absolute;box-sizing:border-box;padding:2px;min-height:0;transform:scale(.95);
+  font-size:11px;overflow:hidden}
 #video{width:100%;border-radius:12px;background:var(--seed);aspect-ratio:4/3;object-fit:cover;
   display:none;border:2px solid var(--good)}
 #video.on{display:block}
@@ -427,6 +455,41 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
     <input id="cabId" placeholder="C1" maxlength="12" autocapitalize="characters">
     <label for="cabModel">What it is</label>
     <select id="cabModel"></select>
+    <div id="cabDesRow" style="display:none">
+      <p class="hint">Enter the cabinet's inside size, add the drawer and bin sizes it holds,
+        then drag them onto the cabinet. They snap to the edges and to each other. Tap a
+        placed one to select it, then repeat it across or down to fill a row fast.</p>
+      <div class="des-size">
+        <label>Width <input id="desW" type="number" step="any" min="0" inputmode="decimal"></label>
+        <label>Height <input id="desH" type="number" step="any" min="0" inputmode="decimal"></label>
+        <label>Units <select id="desUnit"><option>in</option><option>mm</option><option>cm</option></select></label>
+      </div>
+      <label>Your drawers and bins <span class="hint">(drag onto the cabinet)</span></label>
+      <div id="desLib" class="des-lib"></div>
+      <details id="desNew"><summary>+ New drawer or bin size</summary>
+        <label for="desBName">Name</label>
+        <input id="desBName" placeholder="Small drawer" maxlength="40">
+        <div class="des-size">
+          <label>Width <input id="desBW" type="number" step="any" min="0" inputmode="decimal"></label>
+          <label>Height <input id="desBH" type="number" step="any" min="0" inputmode="decimal"></label>
+        </div>
+        <div class="hint">Measure the front: how wide and how tall. Same units as the cabinet.</div>
+        <button id="desBAdd" class="ghost">Add to my library</button>
+      </details>
+      <div id="desCanvasWrap"><div id="desCanvas"></div></div>
+      <div class="des-tools">
+        <button id="desFillR" class="ghost" disabled>Repeat &rarr;</button>
+        <button id="desFillD" class="ghost" disabled>Repeat &darr;</button>
+        <button id="desDel" class="ghost" disabled>Remove</button>
+        <button id="desClear" class="ghost">Clear all</button>
+      </div>
+      <div id="desCount" class="hint"></div>
+      <div id="desInfo" class="hint"></div>
+      <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0">
+        <input type="checkbox" id="desSave" checked style="width:auto;margin:0">
+        Save this design to my library (uses the name below)</label>
+      <div id="desDesigns" class="hint"></div>
+    </div>
     <div id="cabAiRow" style="display:none">
       <p class="hint">Take a photo of the cabinet's front, or pick its product picture, or
         paste the link to where you bought it. The AI counts the drawers; you check the rows
@@ -439,6 +502,7 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
       <div class="hint">One line per row. "@1.7" = that row is 1.7 small drawers tall.
         "large = 2 wide" = a large drawer is two small ones wide.</div>
       <div id="cabPreview"></div>
+      <button id="cabToDes" class="ghost" style="display:none">Fix it in the designer</button>
     </div>
     <div id="cabCountRow" style="display:none">
       <label for="cabCount">How many drawers</label>
@@ -749,6 +813,37 @@ async function loadBins(){
   loadMap(start);
 }
 
+// One drawing for both the Stow map and the Wall. A cabinet drawn in the designer has
+// free-form blocks (d.free): each sits where it was placed, at its real proportions.
+// Anything the layout does not cover is drawn as a plain row underneath.
+function cabHTML(d, selId){
+  let h = "";
+  if(d.free){
+    const pct = (v, of) => (100 * v / of).toFixed(3) + "%";
+    h += `<div class="fcab" style="aspect-ratio:${d.w}/${d.h};max-width:calc(65vh * ${d.w / d.h})">` +
+      d.blocks.map(c =>
+        `<div class="cell fcell${c.items?" used":""}${c.id===selId?" sel":""}" data-id="${c.id}"
+              style="left:${pct(c.x,d.w)};top:${pct(c.y,d.h)};width:${pct(c.w,d.w)};height:${pct(c.h,d.h)}"
+              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+      `</div>`;
+  }
+  const cols = d.cols || 8;
+  return h + (d.rows || []).map(row => {
+    const used = row.cells.reduce((n,c)=> n + (c.span||1), 0);
+    const pad  = used < cols ? Math.floor((cols - used)/2) : 0;
+    return (row.label ? `<div class="mface">${esc(row.label)}</div>` : "") +
+      `<div class="mrow" style="grid-template-columns:repeat(${cols},minmax(0,1fr));
+                 min-height:${Math.round(46*(row.units||1))}px">` +
+      (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
+      row.cells.map(c =>
+        `<div class="cell${c.items?" used":""}${c.id===selId?" sel":""}"
+              style="grid-column:span ${c.span||1}" data-id="${c.id}"
+              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+      `</div>`;
+  }).join("");
+}
+const cabSummary = d => d.summary || `${d.small} small, ${d.large} large`;
+
 // ── visual drawer picker ─────────────────────────────────────────────────────
 // A 188-entry dropdown is unusable at a bench. The cabinet is a picture of itself:
 // wide drawers render wide, anything with stock in it is green, tap to select.
@@ -761,20 +856,7 @@ async function loadMap(cab){
   // Draw the cabinet as it physically is: correct column count, large drawers spanning
   // the width they really occupy, taller rows where the drawers really are taller, and
   // short rows centred under the full-width ones rather than jammed left.
-  const cols = d.cols || 8;
-  map.innerHTML = d.rows.map(row => {
-    const used = row.cells.reduce((n,c)=> n + (c.span||1), 0);
-    const pad  = used < cols ? Math.floor((cols - used)/2) : 0;
-    return (row.label ? `<div class="mface">${esc(row.label)}</div>` : "") +
-      `<div class="mrow" style="grid-template-columns:repeat(${cols},minmax(0,1fr));
-                 min-height:${Math.round(46*(row.units||1))}px">` +
-      (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
-      row.cells.map(c =>
-        `<div class="cell${c.items?" used":""}${c.id===binEl.value?" sel":""}"
-              style="grid-column:span ${c.span||1}" data-id="${c.id}"
-              >${c.id.split("-")[1]}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
-      `</div>`;
-  }).join("");
+  map.innerHTML = cabHTML(d, binEl.value);
   map.querySelectorAll(".cell").forEach(el => el.onclick = ()=>{
     binEl.value = el.dataset.id;
     // A drawer picked here is a fresh choice: reset to a plain count and drop any "adding
@@ -795,7 +877,7 @@ async function loadMap(cab){
     showDrawer(el.dataset.id);
   });
   $("#mapNote").textContent =
-    `${d.label} — ${d.occupied}/${d.drawers} in use · ${d.small} small, ${d.large} large`;
+    `${d.label} — ${d.occupied}/${d.drawers} in use · ${cabSummary(d)}`;
 }
 
 async function showDrawer(id){
@@ -1902,22 +1984,225 @@ async function loadSettings(){
 }
 
 async function loadCabinets(){
-  const [b, m] = await Promise.all([j("/api/bins"), j("/api/models")]);
+  const [b, lib] = await Promise.all([j("/api/bins"), j("/api/library")]);
+  desLib = (lib && lib.blocks) ? lib : {blocks: [], designs: []};
   const cabs = (b && b.cabinets) || [];
   const n = {};
   ((b && b.drawers) || []).forEach(d => n[d.parent_bin_id] = (n[d.parent_bin_id] || 0) + 1);
   $("#cabList").innerHTML = cabs.length
     ? "You have: " + cabs.map(c => `<b>${esc(c.id)}</b> ${esc(c.label || "")} (${n[c.id] || 0})`).join(" · ")
     : "No cabinets yet. Add the first one below.";
-  $("#cabModel").innerHTML = ((m && m.models) || []).map(x =>
-      `<option value="${esc(x.model)}">${esc(x.name)}</option>`).join("")
-    + `<option value="_ai">Another cabinet: from a photo or product link</option>`
+  const keep = $("#cabModel").value;
+  $("#cabModel").innerHTML = desLib.designs.map(x =>
+      `<option value="${esc(x.id)}">${esc(x.name)} (${x.drawers} drawers)</option>`).join("")
+    + `<option value="_design">Draw a new one: drag and drop drawers</option>`
+    + `<option value="_ai">From a photo or product link</option>`
     + `<option value="_count">Just a number of identical drawers</option>`;
+  if(keep && [...$("#cabModel").options].some(o => o.value === keep)) $("#cabModel").value = keep;
+  else if(!desLib.designs.length) $("#cabModel").value = "_design";
   $("#cabModel").onchange = ()=>{
-    $("#cabCountRow").style.display = $("#cabModel").value === "_count" ? "" : "none";
-    $("#cabAiRow").style.display = $("#cabModel").value === "_ai" ? "" : "none";
+    const v = $("#cabModel").value;
+    $("#cabCountRow").style.display = v === "_count" ? "" : "none";
+    $("#cabAiRow").style.display = v === "_ai" ? "" : "none";
+    $("#cabDesRow").style.display = v === "_design" ? "" : "none";
+    if(v === "_design") desRender();
   };
   $("#cabModel").onchange();
+  desDesignsList();
+}
+
+// ── cabinet designer: drag drawers and bins onto a cabinet ───────────────────────
+// The layout is kept in real units (in, mm or cm) with x,y from the top-left corner. The
+// server checks it again (inside the cabinet, nothing overlapping) and numbers the drawers
+// top row first, left to right -- the same order the numbers on the blocks show here.
+const TO_MM = {in: 25.4, mm: 1, cm: 10};
+const SNAP_STEP = {in: 0.125, mm: 2, cm: 0.2};
+const GRID_EVERY = {in: 1, mm: 50, cm: 5};
+let desLib = {blocks: [], designs: []};
+let desScale = 20, drag = null, lastAiBlocks = null;
+let des = (()=>{ try{ const v = JSON.parse(localStorage.getItem("ck_des"));
+                      if(v && v.unit && Array.isArray(v.blocks)) return v; }catch(e){}
+                 return {unit: "in", w: 15, h: 18, blocks: [], sel: null}; })();
+const r3 = v => Math.round(v * 1000) / 1000;
+const conv = (v, from, to) => r3(v * TO_MM[from] / TO_MM[to]);
+function desKeep(){ try{ localStorage.setItem("ck_des", JSON.stringify(des)); }catch(e){} }
+function desEps(){ return Math.max(des.w, des.h) * 1e-4; }
+function desInfo(ok, text){ setMsg($("#desInfo"), ok, text); }
+function desFits(b, skip){
+  const e = desEps();
+  if(b.x < -e || b.y < -e || b.x + b.w > des.w + e || b.y + b.h > des.h + e) return false;
+  return !des.blocks.some((o, i) => i !== skip &&
+    b.x < o.x + o.w - e && o.x < b.x + b.w - e && b.y < o.y + o.h - e && o.y < b.y + b.h - e);
+}
+// Snap to the cabinet's edges and to the other blocks' edges when close (12 px on screen),
+// otherwise to a fine grid. This is what makes a row of drawers line up without fiddling.
+function desSnap(x, y, w, h, skip){
+  const thr = 12 / desScale, st = SNAP_STEP[des.unit];
+  const xs = [0, des.w - w], ys = [0, des.h - h];
+  des.blocks.forEach((o, i) => { if(i === skip) return;
+    xs.push(o.x + o.w, o.x - w, o.x, o.x + o.w - w);
+    ys.push(o.y + o.h, o.y - h, o.y, o.y + o.h - h); });
+  const pick = (v, cands) => { let best = null;
+    cands.forEach(c => { if(Math.abs(c - v) <= thr && (best === null || Math.abs(c - v) < Math.abs(best - v))) best = c; });
+    return best !== null ? best : Math.round(v / st) * st; };
+  return {x: r3(Math.min(Math.max(pick(x, xs), 0), Math.max(des.w - w, 0))),
+          y: r3(Math.min(Math.max(pick(y, ys), 0), Math.max(des.h - h, 0)))};
+}
+function desOrder(){
+  const idx = des.blocks.map((b, i) => i);
+  if(!idx.length) return [];
+  const B = des.blocks, tol = Math.min(...B.map(b => b.h)) / 4;
+  idx.sort((a, b) => B[a].y - B[b].y || B[a].x - B[b].x);
+  const rows = []; let cur = [];
+  idx.forEach(i => { if(cur.length && B[i].y - B[cur[0]].y > tol){ rows.push(cur); cur = []; } cur.push(i); });
+  rows.push(cur);
+  return rows.flatMap(r => r.sort((a, b) => B[a].x - B[b].x));
+}
+function desRender(){
+  if($("#cabDesRow").style.display === "none") return;
+  $("#desW").value = des.w; $("#desH").value = des.h; $("#desUnit").value = des.unit;
+  const wrap = $("#desCanvasWrap"), cv = $("#desCanvas");
+  const maxW = Math.max(wrap.clientWidth - 4, 200), maxH = Math.max(window.innerHeight * 0.6, 240);
+  desScale = Math.min(maxW / des.w, maxH / des.h);
+  cv.style.width = des.w * desScale + "px"; cv.style.height = des.h * desScale + "px";
+  const g = GRID_EVERY[des.unit] * desScale;
+  cv.style.backgroundSize = g >= 8 ? `${g}px ${g}px` : "0 0";
+  const num = {}; desOrder().forEach((i, n) => num[i] = n + 1);
+  cv.innerHTML = des.blocks.map((b, i) =>
+    `<div class="dblk${i === des.sel ? " sel" : ""}" data-i="${i}"
+          style="left:${b.x*desScale}px;top:${b.y*desScale}px;width:${b.w*desScale}px;height:${b.h*desScale}px">
+       <b>${num[i]}</b>${b.w*desScale > 54 && b.h*desScale > 30 ? `<small>${esc(b.type)}</small>` : ""}</div>`).join("");
+  cv.querySelectorAll(".dblk").forEach(el => el.onpointerdown = e => desStart(e, {move: +el.dataset.i}));
+  $("#desLib").innerHTML = desLib.blocks.length
+    ? desLib.blocks.map(b => `<span class="dchip" data-id="${b.id}">${esc(b.name)}
+        <i>${b.w}&times;${b.h} ${esc(b.unit)}</i><button class="dx" data-del="${b.id}"
+        aria-label="Remove ${esc(b.name)} from the library">&times;</button></span>`).join("")
+    : `<span class="hint">No sizes yet. Add one below: measure a drawer's front, width &times; height.</span>`;
+  $("#desLib").querySelectorAll(".dchip").forEach(el => el.onpointerdown = e => desStart(e, {lib: +el.dataset.id}));
+  $("#desLib").querySelectorAll(".dx").forEach(el => el.onclick = async e => {
+    e.stopPropagation();
+    const r = await j("/api/library", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({action: "delete_block", id: +el.dataset.del})});
+    if(r && r.ok) loadCabinets(); else desInfo(false, (r && r.error) || "not removed");
+  });
+  const by = {}; des.blocks.forEach(b => by[b.type] = (by[b.type] || 0) + 1);
+  const out = des.blocks.filter(b => !(b.x + b.w <= des.w + desEps() && b.y + b.h <= des.h + desEps())).length;
+  $("#desCount").textContent = des.blocks.length
+    ? `${des.blocks.length} drawers: ` + Object.entries(by).map(([k, n]) => `${n} ${k}`).join(", ")
+      + (out ? ` · ${out} stick out of the cabinet: make it bigger or move them` : "")
+    : "Nothing on the cabinet yet.";
+  ["#desFillR", "#desFillD", "#desDel"].forEach(s => $(s).disabled = des.sel == null || !des.blocks[des.sel]);
+  desKeep();
+}
+function desStart(e, src){
+  if(e.target.closest(".dx") || drag) return;
+  e.preventDefault();
+  let w, h, type;
+  if(src.lib != null){
+    const b = desLib.blocks.find(x => x.id === src.lib); if(!b) return;
+    w = conv(b.w, b.unit, des.unit); h = conv(b.h, b.unit, des.unit); type = b.name;
+    if(w > des.w + desEps() || h > des.h + desEps()){ desInfo(false, `${b.name} is bigger than the cabinet.`); return; }
+  } else { const b = des.blocks[src.move]; w = b.w; h = b.h; type = b.type; }
+  const g = document.createElement("div");
+  g.className = "dghost"; g.textContent = type;
+  g.style.width = w * desScale + "px"; g.style.height = h * desScale + "px";
+  document.body.appendChild(g);
+  drag = {src, w, h, type, g, x0: e.clientX, y0: e.clientY, moved: false, at: null};
+  if(src.move != null){ const r = e.currentTarget.getBoundingClientRect();
+                        drag.ox = e.clientX - r.left; drag.oy = e.clientY - r.top; }
+  else { drag.ox = w * desScale / 2; drag.oy = h * desScale / 2; drag.moved = true; }
+  window.addEventListener("pointermove", desMove);
+  window.addEventListener("pointerup", desEnd);
+  window.addEventListener("pointercancel", desEnd);
+  desMove(e);
+}
+function desMove(e){
+  if(!drag) return;
+  if(Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 6) drag.moved = true;
+  const r = $("#desCanvas").getBoundingClientRect();
+  const left = e.clientX - drag.ox, top = e.clientY - drag.oy;
+  const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  const skip = drag.src.move != null ? drag.src.move : -1;
+  if(inside){
+    const p = desSnap((left - r.left) / desScale, (top - r.top) / desScale, drag.w, drag.h, skip);
+    const ok = desFits({x: p.x, y: p.y, w: drag.w, h: drag.h}, skip);
+    drag.at = ok ? p : null;
+    drag.g.style.left = r.left + p.x * desScale + "px"; drag.g.style.top = r.top + p.y * desScale + "px";
+    drag.g.classList.toggle("bad", !ok);
+  } else {
+    drag.at = null; drag.g.classList.add("bad");
+    drag.g.style.left = left + "px"; drag.g.style.top = top + "px";
+  }
+  drag.g.style.display = drag.moved ? "" : "none";
+}
+function desEnd(){
+  if(!drag) return;
+  const d = drag; drag = null; d.g.remove();
+  window.removeEventListener("pointermove", desMove);
+  window.removeEventListener("pointerup", desEnd);
+  window.removeEventListener("pointercancel", desEnd);
+  if(d.src.move != null && !d.moved){            // a tap: select or unselect
+    des.sel = des.sel === d.src.move ? null : d.src.move; desRender(); return;
+  }
+  if(!d.at){ desInfo(false, "It doesn't fit there: it would overlap another one or stick out."); desRender(); return; }
+  if(d.src.move != null){ Object.assign(des.blocks[d.src.move], d.at); des.sel = d.src.move; }
+  else { des.blocks.push({x: d.at.x, y: d.at.y, w: d.w, h: d.h, type: d.type}); des.sel = des.blocks.length - 1; }
+  desInfo(true, ""); desRender();
+}
+function desRepeat(dx, dy){
+  const s = des.blocks[des.sel]; if(!s) return;
+  let n = 0;
+  for(let k = 1; des.blocks.length < 200; k++){
+    const b = {x: r3(s.x + dx * s.w * k), y: r3(s.y + dy * s.h * k), w: s.w, h: s.h, type: s.type};
+    if(!desFits(b, -1)) break;
+    des.blocks.push(b); n++;
+  }
+  desInfo(n > 0, n ? `Added ${n} more ${s.type}.` : "No room next to it in that direction.");
+  desRender();
+}
+$("#desFillR").onclick = ()=> desRepeat(1, 0);
+$("#desFillD").onclick = ()=> desRepeat(0, 1);
+$("#desDel").onclick = ()=>{ if(des.sel == null) return; des.blocks.splice(des.sel, 1); des.sel = null; desRender(); };
+$("#desClear").onclick = ()=>{ if(des.blocks.length && !confirm("Take everything off the cabinet?")) return;
+  des.blocks = []; des.sel = null; desRender(); };
+$("#desW").onchange = $("#desH").onchange = ()=>{
+  const w = parseFloat($("#desW").value), h = parseFloat($("#desH").value);
+  if(w > 0) des.w = r3(w); if(h > 0) des.h = r3(h); desRender(); };
+$("#desUnit").onchange = ()=>{
+  const to = $("#desUnit").value, from = des.unit; if(to === from) return;
+  des.w = conv(des.w, from, to); des.h = conv(des.h, from, to);
+  des.blocks.forEach(b => ["x", "y", "w", "h"].forEach(k => b[k] = conv(b[k], from, to)));
+  des.unit = to; desRender(); };
+$("#desBAdd").onclick = async ()=>{
+  const r = await j("/api/library", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action: "add_block", name: $("#desBName").value.trim(),
+      w: $("#desBW").value, h: $("#desBH").value, unit: des.unit})});
+  if(r && r.ok){ $("#desBName").value = $("#desBW").value = $("#desBH").value = "";
+    desInfo(true, "Added. Drag it onto the cabinet."); loadCabinets(); }
+  else desInfo(false, (r && r.error) || "not added");
+};
+window.addEventListener("resize", ()=> desRender());
+function desDesignsList(){
+  const ds = desLib.designs;
+  $("#desDesigns").innerHTML = ds.length ? "Your designs (tap one to start from it): " + ds.map(d =>
+      `<a href="#" data-open="${esc(d.id)}">${esc(d.name)}</a> (${d.drawers})` +
+      (d.in_use ? "" : ` <a href="#" data-deld="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">&times;</a>`)).join(" &middot; ")
+    : "";
+  $("#desDesigns").querySelectorAll("[data-open]").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const d = ds.find(x => x.id === a.dataset.open); if(!d) return;
+    if(des.blocks.length && !confirm("Replace what is on the cabinet now with " + d.name + "?")) return;
+    des = {unit: d.layout.unit || "in", w: d.layout.w, h: d.layout.h, sel: null,
+           blocks: d.layout.blocks.map(({x, y, w, h, type}) => ({x, y, w, h, type}))};
+    $("#desSave").checked = false; desRender();
+  });
+  $("#desDesigns").querySelectorAll("[data-deld]").forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    if(!confirm("Delete this design from your library?")) return;
+    const r = await j("/api/library", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({action: "delete_design", id: a.dataset.deld})});
+    if(r && r.ok) loadCabinets(); else desInfo(false, (r && r.error) || "not deleted");
+  });
 }
 // Shrink a phone photo before it goes anywhere: a 12 MP JPEG is slow to send and no
 // easier to count drawers in than a 1600 px one.
@@ -1938,10 +2223,17 @@ function shrinkImage(file, max){
 }
 function cabBody(extra){
   const m = $("#cabModel").value;
-  return Object.assign({id: $("#cabId").value.trim(), label: $("#cabLabel").value.trim(),
-    model: (m === "_ai" || m === "_count") ? "" : m,
+  const b = {id: $("#cabId").value.trim(), label: $("#cabLabel").value.trim(),
+    model: m.startsWith("_") ? "" : m,
     drawers: m === "_count" ? $("#cabCount").value : "",
-    layout_text: m === "_ai" ? $("#cabLayout").value : ""}, extra || {});
+    layout_text: m === "_ai" ? $("#cabLayout").value : ""};
+  if(m === "_design"){
+    b.layout = {v: 2, unit: des.unit, w: des.w, h: des.h,
+                blocks: des.blocks.map(({x, y, w, h, type}) => ({x, y, w, h, type}))};
+    if($("#desSave").checked)
+      b.save_design = b.label || ("Cabinet " + b.id.toUpperCase());
+  }
+  return Object.assign(b, extra || {});
 }
 // A rough picture of the rows as typed, so a miscount is visible before anything is made.
 function drawLayoutPreview(){
@@ -1973,6 +2265,8 @@ $("#cabRead").onclick = async ()=>{
                                             body: JSON.stringify({images_b64: images, url})});
   if(!r || !r.ok){ setMsg($("#cabMsg"), false, (r && r.error) || "could not read it"); return; }
   $("#cabLayout").value = r.layout_text;
+  lastAiBlocks = r.blocks || null;
+  $("#cabToDes").style.display = lastAiBlocks ? "" : "none";
   if(!$("#cabLabel").value && r.name) $("#cabLabel").value = r.name;
   drawLayoutPreview();
   setMsg($("#cabMsg"), !r.warning,
@@ -1980,11 +2274,21 @@ $("#cabRead").onclick = async ()=>{
     (r.warning ? r.warning + ". " : "") + (r.notes ? "Note: " + r.notes + ". " : "") +
     "Check the rows against the real thing, fix any line, then Add cabinet.");
 };
+// The AI's rows, opened as blocks: one small drawer = 1 x 1. Set real sizes if you like.
+$("#cabToDes").onclick = ()=>{
+  if(!lastAiBlocks) return;
+  des = {unit: "in", w: lastAiBlocks.w, h: lastAiBlocks.h, sel: null,
+         blocks: lastAiBlocks.blocks.map(b => Object.assign({}, b))};
+  $("#cabModel").value = "_design"; $("#cabModel").onchange();
+  desInfo(true, "Opened. Sizes are in drawer widths (a small drawer is 1 x 1); drag, add or remove to match the real thing.");
+};
 $("#cabAdd").onclick = async ()=>{
   const r = await j("/api/cabinet", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify(cabBody())});
   if(r && r.ok){
-    setMsg($("#cabMsg"), true, `Added ${r.id} with ${r.drawers} drawers.`);
+    setMsg($("#cabMsg"), true, `Added ${r.id} with ${r.drawers} drawers.` +
+      (r.saved_design ? " The design is in your library for next time." : ""));
+    if($("#cabModel").value === "_design"){ des.blocks = []; des.sel = null; desKeep(); }
     $("#cabId").value = ""; $("#cabLabel").value = ""; $("#cabLayout").value = "";
     $("#cabUrl").value = ""; $("#cabPhoto").value = ""; $("#cabPreview").innerHTML = "";
     loadCabinets(); loadBins();
@@ -2108,26 +2412,13 @@ async function wallMap(cab){
   const d = await j("/api/map?cabinet=" + encodeURIComponent(cab));
   const map = $("#wallMap");
   if(d.error || !d.found){ map.innerHTML = ""; return; }
-  const cols = d.cols || 8;
-  map.innerHTML = d.rows.map(row => {
-    const used = row.cells.reduce((n,c)=> n + (c.span||1), 0);
-    const pad  = used < cols ? Math.floor((cols - used)/2) : 0;
-    return (row.label ? `<div class="mface">${esc(row.label)}</div>` : "") +
-      `<div class="mrow" style="grid-template-columns:repeat(${cols},minmax(0,1fr));
-                 min-height:${Math.round(46*(row.units||1))}px">` +
-      (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
-      row.cells.map(c =>
-        `<div class="cell${c.items?" used":""}" style="grid-column:span ${c.span||1}"
-              data-id="${c.id}">${c.id.split("-")[1]||c.id}${
-              (c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
-      `</div>`;
-  }).join("");
+  map.innerHTML = cabHTML(d, null);
   map.querySelectorAll(".cell").forEach(el => el.onclick = ()=>{
     if(navigator.vibrate) navigator.vibrate(20);
     openDrawer(el.dataset.id);
   });
   $("#wallNote").textContent =
-    `${d.label} — ${d.occupied}/${d.drawers} in use · ${d.small} small, ${d.large} large`;
+    `${d.label} — ${d.occupied}/${d.drawers} in use · ${cabSummary(d)}`;
 }
 
 // ── the drawer sheet ─────────────────────────────────────────────────────────

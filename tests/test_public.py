@@ -88,10 +88,56 @@ def main():
         check("unknown AI provider refused", r.get("ok") is False)
 
         # cabinets
-        r = call("/api/cabinet", {"id": "C1", "model": "AB-39"})
-        check("known model cabinet", r.get("ok") and r.get("drawers") == 39, r)
+        lib = call("/api/library")
+        check("a fresh install has no cabinet designs of anyone else's",
+              lib.get("designs") == [] and lib.get("blocks") == [], lib)
+        check("drawer sizes can be added to the library",
+              call("/api/library", {"action": "add_block", "name": "Small drawer",
+                                    "w": 2.5, "h": 1.6, "unit": "in"}).get("ok"))
+        check("a duplicate drawer size is refused",
+              call("/api/library", {"action": "add_block", "name": "small drawer",
+                                    "w": 1, "h": 1}).get("ok") is False)
+        # Drawn in the designer: 5 rows of 6 small over 3 rows of 3 large, on a 15 x 18.6 in
+        # cabinet. Given out of order on purpose: the server numbers top row first, left
+        # to right, whatever order the blocks were dropped in.
+        blocks = [{"x": 2.5 * i, "y": 1.6 * r, "w": 2.5, "h": 1.6, "type": "Small drawer"}
+                  for r in range(5) for i in range(6)]
+        blocks += [{"x": 5.0 * i, "y": 8.0 + 2.7 * r, "w": 5.0, "h": 2.7, "type": "Large drawer"}
+                   for r in range(3) for i in range(3)]
+        blocks.reverse()
+        drawn = {"v": 2, "unit": "in", "w": 15, "h": 18.6, "blocks": blocks}
+        r = call("/api/cabinet", {"id": "C1", "layout": drawn, "label": "Wall cabinet",
+                                  "save_design": "39-drawer wall cabinet"})
+        check("cabinet drawn in the designer", r.get("ok") and r.get("drawers") == 39
+              and r.get("saved_design"), r)
         m = call("/api/map?cabinet=C1")
-        check("its map draws 39 drawers", m.get("drawers") == 39 and len(m.get("rows", [])) == 8, m)
+        first = {b["id"]: b for b in m.get("blocks", [])}
+        check("its map draws the 39 blocks where they were put", m.get("free")
+              and len(m.get("blocks", [])) == 39 and first.get("C1-01", {}).get("x") == 0
+              and first.get("C1-01", {}).get("y") == 0
+              and first.get("C1-06", {}).get("x") == 12.5
+              and first.get("C1-31", {}).get("kind") == "Large drawer"
+              and first.get("C1-31", {}).get("y") == 8.0, m)
+        lib = call("/api/library")
+        check("the design was saved to the library", len(lib.get("designs", [])) == 1
+              and lib["designs"][0]["drawers"] == 39 and lib["designs"][0]["in_use"], lib)
+        did = lib["designs"][0]["id"]
+        r = call("/api/cabinet", {"id": "C4", "model": did})
+        m = call("/api/map?cabinet=C4")
+        check("a second cabinet from the saved design", r.get("ok") and r.get("drawers") == 39
+              and len(m.get("blocks", [])) == 39, r)
+        check("a design in use cannot be deleted",
+              call("/api/library", {"action": "delete_design", "id": did}).get("ok") is False)
+        over = {"v": 2, "unit": "in", "w": 10, "h": 10, "blocks": [
+            {"x": 0, "y": 0, "w": 4, "h": 4, "type": "Bin"},
+            {"x": 3, "y": 3, "w": 4, "h": 4, "type": "Bin"}]}
+        check("overlapping blocks refused",
+              call("/api/cabinet", {"id": "C5", "layout": over}).get("ok") is False)
+        out = {"v": 2, "unit": "mm", "w": 100, "h": 100, "blocks": [
+            {"x": 80, "y": 0, "w": 40, "h": 40, "type": "Bin"}]}
+        check("a block sticking out refused",
+              call("/api/cabinet", {"id": "C5", "layout": out}).get("ok") is False)
+        check("nothing made by the refused layouts", not call("/api/map?cabinet=C5").get("found"))
         lay = "1 large, 4 small, 1 large\n4 small\n3 large @1.5\nlarge = 2 wide"
         r = call("/api/cabinet", {"id": "C2", "layout_text": lay, "dry_run": True})
         check("layout text preview", r.get("ok") and r.get("drawers") == 13 and r.get("dry_run"), r)

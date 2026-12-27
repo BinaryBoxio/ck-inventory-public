@@ -669,13 +669,14 @@ def api_add_bin(body):
 
 
 def api_models(_):
-    """The cabinet models the app can draw, for the 'add a cabinet' picker."""
+    """The cabinet designs in this install's library, for the 'add a cabinet' picker."""
+    c = con()
     out = []
-    for m, info in MODEL_INFO.items():
-        lay = LAYOUTS[m]
-        small = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "small")
-        large = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "large")
-        out.append({"model": m, "name": info["name"], "small": small, "large": large})
+    for d in _designs(c):
+        cnt = _layout_counts(d["layout"])
+        out.append({"model": d["id"], "name": d["name"], "small": cnt.get("small", 0),
+                    "large": cnt.get("large", 0), "drawers": cnt["drawers"],
+                    "kind": d["kind"]})
     return {"models": out}
 
 
@@ -865,6 +866,7 @@ def api_cabinet_layout(body):
         warn = (f"the product says {out['stated_total']} drawers but the layout has "
                 f"{counts['drawers']} — check the rows")
     return {"ok": True, "name": out.get("name") or "", "layout_text": text, **counts,
+            "blocks": rows_to_blocks(layout),
             "confidence": out.get("confidence"), "notes": out.get("notes"), "warning": warn,
             "read_page": bool(page_text)}
 
@@ -872,88 +874,119 @@ def api_cabinet_layout(body):
 def api_add_cabinet(body):
     """Add a whole cabinet and all its drawers in one go.
 
-    Three ways to say what it is: a known model (MODEL_INFO), a layout written as text
-    (usually proposed by the AI from a photo or product link, then checked by a person),
-    or a plain count of identical drawers. Drawers are numbered <cabinet>-01, -02, ...
-    smalls first, then larges, which is the order the map draws them in.
-    dry_run: check it and report the counts, create nothing.
+    Four ways to say what it is: a design from your library (`model`), a layout drawn in
+    the designer (`layout`), rows written as text (usually proposed by the AI from a photo
+    or product link, then checked by a person), or a plain count of identical drawers.
+    Drawers are numbered <cabinet>-01, -02, ...: for rows smalls first, then larges (the
+    order the map draws them in); for a drawn layout top row first, left to right.
+    `save_design`: also keep the layout in your library under this name, so the next
+    cabinet like it is one tap. dry_run: check it and report the counts, create nothing.
     """
+    _ensure_bin_project_schema()
     cab = (body.get("id") or "").strip().upper()
     if not re.match(r"^[A-Z0-9][A-Z0-9_]{0,11}$", cab):
         return {"ok": False, "error": "give the cabinet a short id like C1 (letters and digits)"}
     model = (body.get("model") or "").strip() or None
     layout_text = (body.get("layout_text") or "").strip()
-    layout_json = None
+    drawn = body.get("layout")
+    save_as = (body.get("save_design") or "").strip()
+    layout_json, blocks = None, None
     c = con()
     if c.execute("SELECT 1 FROM bins WHERE id=? OR id LIKE ?", (cab, cab + "-%")).fetchone():
         return {"ok": False, "error": f"{cab} is already in use"}
-    if model:
-        if model not in MODEL_INFO:
-            return {"ok": False, "error": f"unknown model {model!r}"}
-        lay = LAYOUTS[model]
-        small = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "small")
-        large = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "large")
-        prefix = MODEL_INFO[model]["prefix"]
-        label = (body.get("label") or "").strip() or MODEL_INFO[model]["name"]
-    elif layout_text:
+    try:
+        if model:
+            d = _design(c, model)
+            if not d:
+                return {"ok": False, "error": f"no design {model!r} in your library"}
+            label = (body.get("label") or "").strip() or d["name"]
+            if d["kind"] == "blocks":
+                lay, cnt = blocks_from_body(d["layout"])
+                blocks = lay
+            else:
+                cnt = _layout_counts(d["layout"])
+                small, large, prefix = cnt["small"], cnt["large"], d["prefix"]
+            save_as = ""                      # it is already in the library
+        elif drawn:
+            lay, cnt = blocks_from_body(drawn)
+            blocks = lay
+            label = (body.get("label") or "").strip() or f"{cnt['drawers']}-drawer cabinet"
+        elif layout_text:
+            lay, cnt = layout_from_text(layout_text)
+            small, large = cnt["small"], cnt["large"]
+            layout_json = json.dumps(lay)
+            prefix = "custom"
+            label = (body.get("label") or "").strip() or f"{small + large}-drawer cabinet"
+        else:
+            try:
+                small, large = int(body.get("drawers") or 0), 0
+            except (TypeError, ValueError):
+                small = 0
+            if not 1 <= small <= 200:
+                return {"ok": False, "error": "say how many drawers it has (1 to 200)"}
+            prefix = "custom"
+            save_as = ""
+            label = (body.get("label") or "").strip() or f"{small}-drawer cabinet"
+        if save_as and c.execute("SELECT 1 FROM cabinet_designs WHERE name=? COLLATE NOCASE",
+                                 (save_as,)).fetchone():
+            raise ValueError(f"your library already has a design called {save_as!r}")
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    n_total = len(blocks["blocks"]) if blocks else small + large
+    if body.get("dry_run"):
+        out = {"ok": True, "dry_run": True, "id": cab, "label": label, "drawers": n_total}
+        if blocks:
+            out["by_type"] = _layout_counts(blocks)["by_type"]
+        else:
+            out.update(small=small, large=large)
+        return out
+    if save_as:
         try:
-            lay, counts = layout_from_text(layout_text)
+            design_id = _save_design(c, save_as, blocks or json.loads(layout_json),
+                                     "drawn in the designer" if blocks
+                                     else "read from a photo or product page")
         except ValueError as e:
             return {"ok": False, "error": str(e)}
-        small, large = counts["small"], counts["large"]
-        layout_json = json.dumps(lay)
-        prefix = "custom"
-        label = (body.get("label") or "").strip() or f"{small + large}-drawer cabinet"
-    else:
-        try:
-            small, large = int(body.get("drawers") or 0), 0
-        except (TypeError, ValueError):
-            small = 0
-        if not 1 <= small <= 200:
-            return {"ok": False, "error": "say how many drawers it has (1 to 200)"}
-        prefix = "custom"
-        label = (body.get("label") or "").strip() or f"{small}-drawer cabinet"
-    if body.get("dry_run"):
-        return {"ok": True, "dry_run": True, "id": cab, "label": label,
-                "drawers": small + large, "small": small, "large": large}
-    _ensure_bin_project_schema()
+        model = design_id
+        if not blocks:
+            layout_json = None                # the design holds it now
+    n = 0
+    if blocks:
+        for b in blocks["blocks"]:
+            n += 1
+            b["id"] = f"{cab}-{n:02d}"
+        # The cabinet keeps its own copy, with each block's drawer id, even when it was
+        # built from a library design: the design is a shape, the cabinet is real drawers.
+        layout_json = json.dumps(blocks)
     c.execute("INSERT INTO bins (id, label, size_class, location, parent_bin_id, model, "
               "layout_json) VALUES (?,?,?,?,NULL,?,?)",
               (cab, label[:60], "cabinet", (body.get("location") or "").strip() or None,
                model, layout_json))
-    n = 0
-    for kind, count in (("small", small), ("large", large)):
-        for _ in range(count):
-            n += 1
-            c.execute("INSERT INTO bins (id, label, size_class, parent_bin_id) "
-                      "VALUES (?,?,?,?)", (f"{cab}-{n:02d}", f"{cab}-{n:02d}",
-                                           f"{prefix}-{kind}", cab))
+    if blocks:
+        for b in blocks["blocks"]:
+            c.execute("INSERT INTO bins (id, label, size_class, parent_bin_id, "
+                      "contents_hint) VALUES (?,?,?,?,NULL)",
+                      (b["id"], b["id"], "block", cab))
+    else:
+        n = 0
+        for kind, count in (("small", small), ("large", large)):
+            for _ in range(count):
+                n += 1
+                c.execute("INSERT INTO bins (id, label, size_class, parent_bin_id) "
+                          "VALUES (?,?,?,?)", (f"{cab}-{n:02d}", f"{cab}-{n:02d}",
+                                               f"{prefix}-{kind}", cab))
     c.execute("INSERT INTO events (ts, kind, bin_id, actor, detail) VALUES (?,?,?,?,?)",
               (now(), "edit", cab, actor_of(body), f"cabinet added: {label} ({n} drawers)"))
     c.commit()
-    return {"ok": True, "id": cab, "label": label, "drawers": n, "model": model}
+    return {"ok": True, "id": cab, "label": label, "drawers": n, "model": model,
+            "saved_design": model if save_as else None}
 
 
 CALIB = {}          # cabinet -> [{bin, row, col, pan, tilt}], in-memory until solved
 
-# Grid shape per drawer class: (rows, cols). NOT measured — derived from drawer counts and
-# the 20in cabinet width, so treat as PROVISIONAL until someone counts a real cabinet.
-# Getting this wrong does not break the solve; it puts the laser on the wrong drawer, which
-# the 4th-corner check catches. Correct here once and every cabinet of that model follows.
-GRIDS = {
-    "akro-44":       (4, 11),     # 44 drawers
-    "akro-26-small": (4, 5),      # 20 small
-    "akro-26-large": (2, 3),      # 6 large
-}
-
-# Centre-to-centre span between the extreme drawers of a class, in mm. From Akro-Mils
-# published drawer sizes: 10144 small face 2.25 x 1.625in, 10126 small 2.219 x 1.563in,
-# 10126 large 4.563 x 2.188in.
-FACE_SPAN = {
-    "akro-44":       (10 * 2.25 * 25.4, 3 * 1.625 * 25.4),
-    "akro-26-small": (4 * 2.219 * 25.4, 3 * 1.563 * 25.4),
-    "akro-26-large": (2 * 4.563 * 25.4, 1 * 2.188 * 25.4),
-}
+# Pick-laser calibration needs the drawer grid of a class, and the centre-to-centre span
+# between its extreme drawers in mm. Both come from the cabinet design's optional
+# "laser" section: {"<size class>": {"grid": [rows, cols], "span_mm": [w, h]}}.
 
 
 def api_calibrate(body):
@@ -986,7 +1019,7 @@ def api_calibrate(body):
         return {"ok": False, "error": f"{ref!r} is not a drawer in a cabinet"}
     cab = row["parent_bin_id"]
 
-    grid = GRIDS.get(row["size_class"])
+    grid, face_span = _laser_cfg(c, row["size_class"])
     if not grid:
         return {"ok": False, "error": f"no grid shape known for {row['size_class']}"}
     rows_n, cols_n = grid
@@ -1017,7 +1050,7 @@ def api_calibrate(body):
     # three points solve it; anything beyond is validation, never fitted
     a, b, cc = pts[0], pts[1], pts[2]
     span = lambda p, q: (abs(q["col"] - p["col"]) / cols_n, abs(q["row"] - p["row"]) / rows_n)
-    W_mm, H_mm = FACE_SPAN.get(row["size_class"], (470.0, 380.0))
+    W_mm, H_mm = face_span
     du, _ = span(a, b)
     _, dv = span(a, cc)
     if du < 0.2 or dv < 0.2:
@@ -1043,69 +1076,237 @@ def api_calibrate(body):
     return out
 
 
-# Physical drawer layout, row by row. Each row is a list of ("small"|"large", count).
-# Akro-Mils publish only drawer SIZES, not the arrangement, so these are PROVISIONAL:
-# both cabinets use the same two mouldings (small 2-7/32in wide, large 4-9/16in — almost
-# exactly two smalls), and the row pattern below is inferred from the counts and the 20in
-# width. It is rendered so it can be corrected by LOOKING at it, which is the whole point
-# of a visual picker. Fix here once and every cabinet of that model follows.
-# Physical layout, counted from Akro-Mils' own product photography 2026-08-29 (both
-# results self-consistent: the runs sum to the drawer count, and the described shape
-# matches the photo). `units` is the row height in SMALL-drawer heights, so the picture
-# keeps the real proportions — a large drawer really is taller, not just wider.
+# ── the cabinet library ──────────────────────────────────────────────────────────────
+# How a cabinet's drawers are arranged is DATA, not code. Each install keeps its own
+# library in its own database:
+#   cabinet_designs  the cabinets you own, drawn once and reused for every copy you buy
+#   block_types      drawer and bin sizes, which the designer drags onto a cabinet
+# A fresh install starts with both empty: nobody else's workshop is built in. You add a
+# design by drawing it (drag and drop), from a photo or product link, or by typing rows.
 #
-#   10144: 4 rows of 8 small, then 3 rows of 4 large
-#   10126: 6 large down the two outside edges around a 4-wide, 5-tall block of small
-LAYOUTS = {
-    "10144": {"cols": 8, "rows": [
-        {"units": 1, "runs": [("small", 8)]},
-        {"units": 1, "runs": [("small", 8)]},
-        {"units": 1, "runs": [("small", 8)]},
-        {"units": 1, "runs": [("small", 8)]},
-        {"units": 1.4, "runs": [("large", 4)]},
-        {"units": 1.4, "runs": [("large", 4)]},
-        {"units": 1.4, "runs": [("large", 4)]},
-    ]},
-    "10126": {"cols": 6, "sides": True, "rows": [
-        {"units": 1, "runs": [("large", 1), ("small", 4), ("large", 1)]},
-        {"units": 1, "runs": [("small", 4)]},
-        {"units": 1, "runs": [("large", 1), ("small", 4), ("large", 1)]},
-        {"units": 1, "runs": [("small", 4)]},
-        {"units": 1, "runs": [("large", 1), ("small", 4), ("large", 1)]},
-    ]},
-    # Uline H-1495 bin utility cart: hanging bins on BOTH long faces, 3 rows of 6 each
-    # (counted from the operator's photo 2026-10-16; the second face confirmed by the
-    # operator). A cart has no front, so the faces are named the operator's way: LEFT and
-    # RIGHT as seen standing behind the push handle, looking along the cart. Left is
-    # R1-01..18 (the face in the photo -- handle at its right-hand end), right R1-19..36.
-    # Each face reads across from its top-left, standing facing that face, so every
-    # address stays two levels deep like C5-18.
-    "H-1495": {"cols": 6, "rows": [
-        {"units": 1, "label": "Left side (from the handle)", "runs": [("small", 6)]},
-        {"units": 1, "runs": [("small", 6)]},
-        {"units": 1, "runs": [("small", 6)]},
-        {"units": 1, "label": "Right side (from the handle)", "runs": [("small", 6)]},
-        {"units": 1, "runs": [("small", 6)]},
-        {"units": 1, "runs": [("small", 6)]},
-    ]},
-    # Amazon Basics wall-mount 39-drawer (15"W x 6.3"D x 18.6"H), C6-C8: 5 rows of 6 small
-    # over 3 rows of 3 large, each large two smalls wide and ~1.7 smalls tall (counted from
-    # the product photo the operator sent 2026-12-22). Smalls C6-01..30, larges C6-31..39.
-    "AB-39": {"cols": 6, "large_span": 2, "rows":
-              [{"units": 1, "runs": [("small", 6)]} for _ in range(5)] +
-              [{"units": 1.7, "runs": [("large", 3)]} for _ in range(3)]},
-}
-# Which model a cabinet is lives in the DATA (bins.model), set when the cabinet is added.
-# MODEL_INFO is what the "add a cabinet" picker offers: a name, and the size-class prefix
-# its drawers get (the map tells small from large by the -small / -large suffix).
-MODEL_INFO = {
-    "10144": {"name": "Akro-Mils 10144, 44 drawers", "prefix": "akro-44"},
-    "10126": {"name": "Akro-Mils 10126, 26 drawers", "prefix": "akro-26"},
-    "H-1495": {"name": "Uline H-1495 bin cart, 36 bins", "prefix": "cart"},
-    "AB-39": {"name": "Amazon Basics 39-drawer wall cabinet", "prefix": "ab39"},
-}
-LAYOUT_SOURCE = {"H-1495": "counted from the operator's photo, 2026-10-16; left/right as seen from the handle",
-                 "AB-39": "counted from the product photo the operator sent, 2026-12-22"}
+# Two layout shapes are understood:
+#   rows    {"cols": 8, "large_span": 2, "sides": false,
+#            "rows": [{"units": 1, "label": "optional", "runs": [["small", 8]]}, ...]}
+#           what the photo/link reader and typed rows produce. `units` is the row height
+#           in small-drawer heights; a large drawer is `large_span` smalls wide.
+#   blocks  {"v": 2, "unit": "in", "w": 15, "h": 18.6,
+#            "blocks": [{"x": 0, "y": 0, "w": 2.25, "h": 1.6, "type": "Small drawer"}]}
+#           what the drag-and-drop designer produces. x and y run from the top-left corner.
+#           Once a cabinet exists each block also carries its drawer's id.
+
+UNITS = ("in", "mm", "cm")
+UNIT_MAX = {"in": 120.0, "mm": 3000.0, "cm": 300.0}
+
+
+def _designs(c):
+    """Every design in the library, layouts parsed. A broken row is skipped, not fatal."""
+    out = []
+    for r in c.execute("SELECT id, name, layout_json, prefix, source FROM cabinet_designs "
+                       "ORDER BY name COLLATE NOCASE"):
+        try:
+            lay = json.loads(r["layout_json"])
+        except (TypeError, ValueError):
+            continue
+        out.append({"id": r["id"], "name": r["name"], "layout": lay,
+                    "prefix": r["prefix"] or "custom", "source": r["source"],
+                    "kind": "blocks" if lay.get("blocks") is not None else "rows"})
+    return out
+
+
+def _design(c, did):
+    for d in _designs(c):
+        if d["id"] == did:
+            return d
+    return None
+
+
+def _layout_counts(lay):
+    if lay.get("blocks") is not None:
+        by = {}
+        for b in lay["blocks"]:
+            by[b.get("type") or "drawer"] = by.get(b.get("type") or "drawer", 0) + 1
+        return {"drawers": len(lay["blocks"]), "by_type": by}
+    small = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "small")
+    large = sum(n for r in lay["rows"] for k, n in r["runs"] if k == "large")
+    return {"drawers": small + large, "small": small, "large": large}
+
+
+def _num(v, what):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a number")
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError(f"{what} must be a number")
+    return round(f, 3)
+
+
+def blocks_from_body(lay):
+    """Check a designer layout -> (clean layout, counts). Raises ValueError with a reason
+    a person can act on: which block, and what is wrong with it."""
+    if not isinstance(lay, dict):
+        raise ValueError("no layout")
+    unit = str(lay.get("unit") or "in")
+    if unit not in UNITS:
+        raise ValueError("unit must be in, mm or cm")
+    W, H = _num(lay.get("w"), "cabinet width"), _num(lay.get("h"), "cabinet height")
+    if not (0 < W <= UNIT_MAX[unit] and 0 < H <= UNIT_MAX[unit]):
+        raise ValueError(f"cabinet size must be between 0 and {UNIT_MAX[unit]:g} {unit}")
+    raw = lay.get("blocks")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("put at least one drawer or bin on the cabinet")
+    if len(raw) > 200:
+        raise ValueError("a cabinet can hold up to 200 drawers")
+    eps = max(W, H) * 1e-4
+    blocks = []
+    for i, b in enumerate(raw, 1):
+        if not isinstance(b, dict):
+            raise ValueError(f"block {i} is not a block")
+        x, y = _num(b.get("x"), f"block {i} x"), _num(b.get("y"), f"block {i} y")
+        w, h = _num(b.get("w"), f"block {i} width"), _num(b.get("h"), f"block {i} height")
+        typ = str(b.get("type") or "Drawer").strip()[:40] or "Drawer"
+        if w <= 0 or h <= 0:
+            raise ValueError(f"block {i} ({typ}) needs a width and height above zero")
+        if x < -eps or y < -eps or x + w > W + eps or y + h > H + eps:
+            raise ValueError(f"block {i} ({typ}) sticks out of the cabinet")
+        blocks.append({"x": max(x, 0.0), "y": max(y, 0.0), "w": w, "h": h, "type": typ})
+    for i, p in enumerate(blocks):
+        for q in blocks[i + 1:]:
+            if (p["x"] < q["x"] + q["w"] - eps and q["x"] < p["x"] + p["w"] - eps and
+                    p["y"] < q["y"] + q["h"] - eps and q["y"] < p["y"] + p["h"] - eps):
+                raise ValueError(f"a {p['type']} and a {q['type']} overlap; move one of them")
+    # Reading order, top row first, left to right: the order the drawers are numbered in.
+    # Blocks whose tops are within a quarter of the smallest block height count as one row,
+    # so a hand-placed row that is a hair out of line still numbers left to right.
+    tol = min(b["h"] for b in blocks) / 4
+    blocks.sort(key=lambda b: (b["y"], b["x"]))
+    rows, cur = [], []
+    for b in blocks:
+        if cur and b["y"] - cur[0]["y"] > tol:
+            rows.append(cur)
+            cur = []
+        cur.append(b)
+    rows.append(cur)
+    blocks = [b for r in rows for b in sorted(r, key=lambda b: b["x"])]
+    clean = {"v": 2, "unit": unit, "w": W, "h": H, "blocks": blocks}
+    return clean, _layout_counts(clean)
+
+
+def rows_to_blocks(lay):
+    """A rows layout as designer blocks, in drawer units (a small drawer is 1 x 1), so a
+    layout read from a photo can be opened in the designer and fixed by hand."""
+    cols, span = lay.get("cols") or 1, lay.get("large_span", 1)
+    out, y = [], 0.0
+    for r in lay["rows"]:
+        u = float(r.get("units", 1))
+        used = sum(n * (span if k == "large" else 1) for k, n in r["runs"])
+        x = float((cols - used) // 2) if used < cols else 0.0
+        for k, n in r["runs"]:
+            for _ in range(n):
+                w = float(span if k == "large" else 1)
+                out.append({"x": x, "y": y, "w": w, "h": u,
+                            "type": "Large drawer" if k == "large" else "Small drawer"})
+                x += w
+        y += u
+    return {"v": 2, "unit": "in", "w": float(cols), "h": round(y, 3), "blocks": out}
+
+
+def _design_id(c, name):
+    base = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").upper()[:24] or "DESIGN"
+    did, n = base, 2
+    while c.execute("SELECT 1 FROM cabinet_designs WHERE id=?", (did,)).fetchone():
+        did, n = f"{base}-{n}", n + 1
+    return did
+
+
+def _save_design(c, name, layout, source):
+    name = (name or "").strip()[:60]
+    if not name:
+        raise ValueError("give the design a name")
+    if c.execute("SELECT 1 FROM cabinet_designs WHERE name=? COLLATE NOCASE",
+                 (name,)).fetchone():
+        raise ValueError(f"your library already has a design called {name!r}")
+    did = _design_id(c, name)
+    keep = dict(layout)
+    if keep.get("blocks") is not None:            # a design is a shape, not drawer ids
+        keep["blocks"] = [{k: b[k] for k in ("x", "y", "w", "h", "type")}
+                          for b in keep["blocks"]]
+    c.execute("INSERT INTO cabinet_designs (id, name, layout_json, prefix, source, "
+              "created_at) VALUES (?,?,?,?,?,?)",
+              (did, name, json.dumps(keep), "custom", source, now()))
+    return did
+
+
+def api_library_get(_):
+    """The designer's library: block types to drag from, and saved cabinet designs."""
+    _ensure_bin_project_schema()
+    c = con()
+    used = {r[0] for r in c.execute("SELECT DISTINCT model FROM bins WHERE model IS NOT NULL")}
+    blocks = [dict(r) for r in c.execute(
+        "SELECT id, name, w, h, unit FROM block_types ORDER BY name COLLATE NOCASE")]
+    designs = []
+    for d in _designs(c):
+        cnt = _layout_counts(d["layout"])
+        designs.append({"id": d["id"], "name": d["name"], "kind": d["kind"],
+                        "drawers": cnt["drawers"], "in_use": d["id"] in used,
+                        "layout": d["layout"] if d["kind"] == "blocks"
+                        else rows_to_blocks(d["layout"])})
+    return {"blocks": blocks, "designs": designs, "units": list(UNITS)}
+
+
+def api_library_post(body):
+    """add_block {name, w, h, unit} | delete_block {id} | save_design {name, layout}
+    | delete_design {id}. A design a cabinet was built from cannot be deleted."""
+    _ensure_bin_project_schema()
+    c = con()
+    act = body.get("action")
+    try:
+        if act == "add_block":
+            name = (body.get("name") or "").strip()[:40]
+            unit = body.get("unit") or "in"
+            if not name:
+                raise ValueError("give the block a name, like 'Small drawer'")
+            if unit not in UNITS:
+                raise ValueError("unit must be in, mm or cm")
+            w, h = _num(body.get("w"), "width"), _num(body.get("h"), "height")
+            if not (0 < w <= UNIT_MAX[unit] and 0 < h <= UNIT_MAX[unit]):
+                raise ValueError("width and height must be above zero")
+            if c.execute("SELECT 1 FROM block_types WHERE name=? COLLATE NOCASE",
+                         (name,)).fetchone():
+                raise ValueError(f"you already have a block called {name!r}")
+            cur = c.execute("INSERT INTO block_types (name, w, h, unit, created_at) "
+                            "VALUES (?,?,?,?,?)", (name, w, h, unit, now()))
+            c.commit()
+            return {"ok": True, "id": cur.lastrowid}
+        if act == "delete_block":
+            c.execute("DELETE FROM block_types WHERE id=?", (body.get("id"),))
+            c.commit()
+            return {"ok": True}
+        if act == "save_design":
+            lay, _ = blocks_from_body(body.get("layout"))
+            did = _save_design(c, body.get("name"), lay, "drawn in the designer")
+            c.commit()
+            return {"ok": True, "id": did}
+        if act == "delete_design":
+            did = body.get("id")
+            if c.execute("SELECT 1 FROM bins WHERE model=?", (did,)).fetchone():
+                raise ValueError("a cabinet was built from this design; it stays")
+            c.execute("DELETE FROM cabinet_designs WHERE id=?", (did,))
+            c.commit()
+            return {"ok": True}
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": False, "error": "unknown action"}
+
+
+def _laser_cfg(c, size_class):
+    """(grid rows, cols), (span mm) for a drawer class, from the design that declares it.
+    Pick-laser calibration only works for designs that carry a "laser" section."""
+    for d in _designs(c):
+        cfg = (d["layout"].get("laser") or {}).get(size_class)
+        if cfg:
+            return tuple(cfg["grid"]), tuple(cfg.get("span_mm") or (470.0, 380.0))
+    return None, (470.0, 380.0)
 
 
 def api_map(q):
@@ -1133,7 +1334,8 @@ def api_map(q):
         model, own = mrow["model"], mrow["layout_json"]
     except sqlite3.OperationalError:          # a database from before these columns
         model, own = None, None
-    layout = LAYOUTS.get(model)
+    design = _design(c, model) if model else None
+    layout = design["layout"] if design else None
     if own:
         try:
             layout = json.loads(own)
@@ -1160,6 +1362,33 @@ def api_map(q):
                 "items": occupied.get(bid, 0), "hint": hints.get(bid),
                 "project": projs.get(bid)}
 
+    label = c.execute("SELECT label FROM bins WHERE id=?", (cab,)).fetchone()["label"]
+    source = ("read from a photo or product page, checked when added" if own
+              else (design or {}).get("source"))
+    if layout and layout.get("blocks") is not None:
+        # Drawn in the designer: every block knows its drawer, and sits where it was put.
+        kids = set(smalls) | set(larges) | set(other)
+        cells, placed = [], set()
+        for b in layout["blocks"]:
+            bid = b.get("id")
+            if bid in kids and bid not in placed:
+                placed.add(bid)
+                cells.append(dict(cell(bid, b.get("type") or "drawer", 1),
+                                  x=b["x"], y=b["y"], w=b["w"], h=b["h"]))
+        left = [b for b in smalls + larges + other if b not in placed]
+        by = {}
+        for x in cells:
+            by[x["kind"]] = by.get(x["kind"], 0) + 1
+        return {"cabinet": cab, "found": True, "model": model, "label": label,
+                "free": True, "w": layout["w"], "h": layout["h"],
+                "unit": layout.get("unit", "in"), "blocks": cells,
+                "rows": ([{"units": 1, "cells": [cell(b, "small", 1) for b in left]}]
+                         if left else []),
+                "drawers": total, "small": 0, "large": 0,
+                "summary": ", ".join(f"{n} {k}" for k, n in by.items()),
+                "occupied": sum(1 for b in smalls + larges + other if occupied.get(b)),
+                "layout_source": (design or {}).get("source") or "drawn in the designer"}
+
     rows, si, li = [], 0, 0
     if layout:
         cols = layout["cols"]
@@ -1168,8 +1397,8 @@ def api_map(q):
             for kind, n in spec["runs"]:
                 for _ in range(n):
                     if kind == "large" and li < len(larges):
-                        row.append(cell(larges[li], "large", layout.get(
-                            "large_span", 2 if model == "10144" else 1))); li += 1
+                        row.append(cell(larges[li], "large",
+                                        layout.get("large_span", 1))); li += 1
                     elif kind == "small" and si < len(smalls):
                         row.append(cell(smalls[si], "small", 1)); si += 1
             rows.append({"units": spec["units"], "cells": row, "label": spec.get("label")})
@@ -1177,16 +1406,14 @@ def api_map(q):
     if left:
         rows.append({"units": 1, "cells": [cell(b, "small", 1) for b in left]})
 
-    return {"cabinet": cab, "found": True, "model": model,
-            "label": c.execute("SELECT label FROM bins WHERE id=?", (cab,)).fetchone()["label"],
+    return {"cabinet": cab, "found": True, "model": model, "label": label,
             "cols": (layout or {}).get("cols", 8),
             "centred": bool((layout or {}).get("sides")),
             "rows": rows, "drawers": total,
             "small": len(smalls), "large": len(larges),
+            "summary": f"{len(smalls)} small, {len(larges)} large",
             "occupied": sum(1 for b in smalls + larges + other if occupied.get(b)),
-            "layout_source": ("read from a photo or product page, checked when added" if own
-                              else LAYOUT_SOURCE.get(model, "counted from the manufacturer's "
-                                                     "product photo" if model else None))}
+            "layout_source": source}
 
 
 def api_pulse(_):
@@ -1501,6 +1728,15 @@ def _ensure_bin_project_schema():
     if "layout_json" not in cols:
         c.execute("ALTER TABLE bins ADD COLUMN layout_json TEXT")
         c.commit()
+    # The cabinet library (see "the cabinet library" above). Empty on a new install.
+    c.execute("""CREATE TABLE IF NOT EXISTS cabinet_designs (
+                   id TEXT PRIMARY KEY, name TEXT NOT NULL, layout_json TEXT NOT NULL,
+                   prefix TEXT, source TEXT, created_at TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS block_types (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                   w REAL NOT NULL, h REAL NOT NULL, unit TEXT NOT NULL DEFAULT 'in',
+                   created_at TEXT)""")
+    c.commit()
     c.close()
 
 
@@ -1897,7 +2133,7 @@ def api_print(body):
         # What the UNIT is. Its parts live in its drawers, so the contents query below
         # would find nothing and print a bare id.
         #
-        # The label alone, in the normal case: "Akro-Mils 26-drawer" already states the
+        # The label alone, in the normal case: "Wall cabinet, 26-drawer" already states the
         # size, and appending "· 26 drawers" both repeats it and overflows the two lines
         # the renderer allows — which it clips in silence.
         label = (row["label"] or "").strip()
@@ -2852,13 +3088,24 @@ def api_capacity(_):
 
     # A reorder suggestion is only useful if it says WHAT to buy, so it resolves the
     # storage item back through the alias table to a real link — same path as any part.
+    # The cabinet to buy is found from the design the drawer class belongs to: a class
+    # from a 44-drawer design looks for a "44-drawer" cabinet among the parts you bought.
+    designs = _designs(c)
+
+    def _class_drawers(size_class):
+        for d in designs:
+            p = d["prefix"]
+            if p != "custom" and (size_class == p or size_class.startswith(p + "-")):
+                return _layout_counts(d["layout"])["drawers"]
+        return None
+
     reorder = []
     for k in by_class:
         if k["status"] in ("full", "tight"):
+            n = _class_drawers(k["size_class"])
             hit = c.execute(
                 """SELECT i.id, i.name FROM items i WHERE i.name LIKE ?
-                   ORDER BY LENGTH(i.name) LIMIT 1""",
-                ("%44-drawer%" if k["size_class"] == "akro-44" else "%26-drawer%",)).fetchone()
+                   ORDER BY LENGTH(i.name) LIMIT 1""", (f"%{n}-drawer%",)).fetchone() if n else None
             entry = {"size_class": k["size_class"], "free": k["free"], "pct": k["pct"],
                      "why": f"{k['pct']}% of {k['size_class']} locations are occupied"}
             if hit:
@@ -3308,14 +3555,14 @@ GET_ROUTES  = {"/api/bins": api_bins, "/api/lookup": api_lookup,
                "/api/recent": api_recent, "/api/stats": api_stats,
                "/api/search": api_search, "/api/photos": api_photos,
                "/api/drawer": api_drawer, "/api/locations": api_locations,
-               "/api/capacity": api_capacity, "/api/fingerprint": api_fingerprint, "/api/suggest": api_suggest, "/api/suggest_project": api_suggest_project, "/api/project_bins": api_project_bins, "/api/projects": api_projects, "/api/models": api_models, "/api/settings": api_settings_get,"/api/attention": api_attention, "/api/map": api_map,
+               "/api/capacity": api_capacity, "/api/fingerprint": api_fingerprint, "/api/suggest": api_suggest, "/api/suggest_project": api_suggest_project, "/api/project_bins": api_project_bins, "/api/projects": api_projects, "/api/models": api_models, "/api/library": api_library_get, "/api/settings": api_settings_get,"/api/attention": api_attention, "/api/map": api_map,
                "/api/pulse": api_pulse, "/api/purchases": api_purchases, "/api/identify": api_identify,
                "/api/item_photos": api_item_photos, "/api/items": api_items, "/api/part": api_part, "/api/project": api_project,
                "/api/name_proposals": api_name_proposals,
                "/api/recent_purchases": api_recent_purchases}
 POST_ROUTES = {"/api/stow": api_stow, "/api/photo": api_photo,
                "/api/rebuild_usage": api_rebuild_usage,
-               "/api/bin": api_add_bin, "/api/calibrate": api_calibrate,
+               "/api/bin": api_add_bin, "/api/library": api_library_post, "/api/calibrate": api_calibrate,
                "/api/photo_delete": api_photo_delete, "/api/vision": api_vision, "/api/link_purchase": api_link_purchase,
                "/api/print": api_print, "/api/item_update": api_item_update,
                "/api/item_delete": api_item_delete, "/api/assign": api_assign,

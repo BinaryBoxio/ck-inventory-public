@@ -96,7 +96,7 @@ CREATE INDEX idx_aliases_item ON aliases(item_id);
 CREATE TABLE bins (
   id            TEXT PRIMARY KEY,
   label         TEXT NOT NULL,
-  size_class    TEXT,                                -- seeded from the operator's real organizers
+  size_class    TEXT,                                -- <design>-small / -large, block, shelf, box, tote
   location      TEXT,
   photo_path    TEXT,
   parent_bin_id TEXT REFERENCES bins(id),            -- drawer → cabinet → shelf
@@ -113,6 +113,26 @@ CREATE TABLE bins (
   contents_hint TEXT                               -- the human-readable half of the label
 );
 CREATE INDEX idx_bins_parent ON bins(parent_bin_id);
+
+-- The cabinet library: each install's own cabinet designs and the drawer/bin sizes the
+-- designer drags from. Empty on a new install. Layout shapes: see app.py "the cabinet
+-- library".
+CREATE TABLE IF NOT EXISTS cabinet_designs (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  layout_json TEXT NOT NULL,
+  prefix      TEXT,                                  -- drawer size_class prefix (rows layouts)
+  source      TEXT,                                  -- how the layout is known
+  created_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS block_types (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  w          REAL NOT NULL,
+  h          REAL NOT NULL,
+  unit       TEXT NOT NULL DEFAULT 'in',
+  created_at TEXT
+);
 
 -- ABSENCE OF A STOCK ROW MEANS "WE DON'T KNOW". A row with qty 0 means "counted, we have none".
 -- These are different facts and the importer must never collapse them: a harvested `on_hand`

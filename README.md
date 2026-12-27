@@ -38,9 +38,12 @@ parts can use it.
 - **Your purchases:** load your Amazon order history once and every purchase becomes
   searchable. When you scan something new, the app suggests "is it one of these?" from
   what you bought recently, and links the part to its price, date and reorder link.
-- **Cabinets:** add a cabinet from a list of common models, **from a photo of it, or from
-  its product link** (the AI counts the drawers and you check the rows), or just a
-  number of drawers. Each cabinet gets a tappable map.
+- **Cabinets, your own:** nothing is built in. **Draw a cabinet** in the designer: give
+  its size, add your drawer and bin sizes to a library, and drag them on (they snap to
+  the edges and each other; repeat one across a row in a tap). Or start **from a photo
+  or a product link** (the AI counts the drawers, you fix it in the designer), or just
+  give a number of drawers. Save a design and the next cabinet like it is one tap. Each
+  cabinet gets a tappable map drawn at its real proportions.
 - **Labels:** drawer tags for Zebra-style label printers (ZPL over raw TCP port 9100),
   or printable label sheets for any printer (`service/make_labels.py`).
 - **Stock:** counts, "used some", low-stock warnings (your own minimum, or learned from
