@@ -102,6 +102,21 @@ textarea{font:inherit;width:100%;border-radius:10px;border:1px solid var(--rule)
 .des-tools{display:flex;gap:6px;flex-wrap:wrap}
 .des-tools button{flex:1;width:auto}
 .fcab{position:relative;width:100%;margin:0 auto}
+/* dividers */
+.cparts{display:flex;gap:2px;width:88%;margin-top:3px}
+.cparts.v{flex-direction:column}
+.cparts i{flex:1;font-style:normal;font-size:9px;line-height:1.35;border:1px solid currentColor;
+  border-radius:3px;opacity:.55}
+.cparts i.u{background:var(--good);border-color:var(--good);color:#04240f;opacity:1}
+.cpick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.cpick button,.divbox button,.cmove button{width:auto;flex:0 0 auto;padding:7px 12px;margin:0;
+  font-size:13px}
+.cpick button.on{background:var(--brass);color:#fff;border-color:var(--brass)}
+.divbox{border-top:1px solid var(--rule);margin-top:10px;padding-top:10px;display:flex;
+  flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.cmove{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.ctag{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px;
+  background:var(--brass);color:#fff;margin-left:4px;text-transform:capitalize}
 .cell.fcell{position:absolute;box-sizing:border-box;padding:2px;min-height:0;transform:scale(.95);
   font-size:11px;overflow:hidden}
 #video{width:100%;border-radius:12px;background:var(--seed);aspect-ratio:4/3;object-fit:cover;
@@ -816,15 +831,23 @@ async function loadBins(){
 // One drawing for both the Stow map and the Wall. A cabinet drawn in the designer has
 // free-form blocks (d.free): each sits where it was placed, at its real proportions.
 // Anything the layout does not cover is drawn as a plain row underneath.
+// A divided drawer shows its compartments as a strip inside the cell: stacked for front /
+// back, side by side for left / right and sections. Green = something is in it.
+function partsHTML(c){
+  if(!c.parts) return "";
+  return `<span class="cparts${c.split === "front-back" ? " v" : ""}">` +
+    c.parts.map(p => `<i class="${p.items ? "u" : ""}">${esc(p.code)}</i>`).join("") + `</span>`;
+}
+const isSel = (c, selId) => !!selId && (c.id === selId || selId.startsWith(c.id + "-"));
 function cabHTML(d, selId){
   let h = "";
   if(d.free){
     const pct = (v, of) => (100 * v / of).toFixed(3) + "%";
     h += `<div class="fcab" style="aspect-ratio:${d.w}/${d.h};max-width:calc(65vh * ${d.w / d.h})">` +
       d.blocks.map(c =>
-        `<div class="cell fcell${c.items?" used":""}${c.id===selId?" sel":""}" data-id="${c.id}"
+        `<div class="cell fcell${c.items?" used":""}${isSel(c, selId)?" sel":""}" data-id="${c.id}"
               style="left:${pct(c.x,d.w)};top:${pct(c.y,d.h)};width:${pct(c.w,d.w)};height:${pct(c.h,d.h)}"
-              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}${partsHTML(c)}</div>`).join("") +
       `</div>`;
   }
   const cols = d.cols || 8;
@@ -836,9 +859,9 @@ function cabHTML(d, selId){
                  min-height:${Math.round(46*(row.units||1))}px">` +
       (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
       row.cells.map(c =>
-        `<div class="cell${c.items?" used":""}${c.id===selId?" sel":""}"
+        `<div class="cell${c.items?" used":""}${isSel(c, selId)?" sel":""}"
               style="grid-column:span ${c.span||1}" data-id="${c.id}"
-              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+              >${c.id.split("-")[1]||c.id}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}${partsHTML(c)}</div>`).join("") +
       `</div>`;
   }).join("");
 }
@@ -882,9 +905,27 @@ async function loadMap(cab){
 
 async function showDrawer(id){
   const d = await j("/api/drawer?id=" + encodeURIComponent(id));
-  if(!d.found || !d.count){ $("#mapNote").textContent = id + " — empty"; return; }
-  $("#mapNote").innerHTML = `<b style="color:var(--good)">${id}</b> — ` +
-    d.items.map(i => `${i.name} ×${i.qty}`).join(" · ");
+  const note = $("#mapNote");
+  if(!d.found){ note.textContent = id + " — empty"; return; }
+  note.innerHTML = `<b style="color:var(--good)">${esc(id)}</b> — ` + (d.count
+    ? d.items.map(i => `${esc(i.name)} ×${i.qty}` +
+        (i.compartment ? ` <span class="ctag">${esc(i.compartment)}</span>` : "")).join(" · ")
+    : "empty");
+  // A drawer with dividers: pick the compartment the part goes in. The drawer stays
+  // selected until you do, so "whole drawer" is always a deliberate choice too.
+  if(d.compartments && d.compartments.length){
+    note.innerHTML += `<div class="cpick"><span class="hint">Which part?</span>` +
+      d.compartments.map(p => `<button class="ghost${binEl.value === p.id ? " on" : ""}"
+        data-b="${esc(p.id)}">${esc(p.name)}</button>`).join("") +
+      `<button class="ghost${binEl.value === d.drawer ? " on" : ""}" data-b="${esc(d.drawer)}">Whole drawer</button></div>`;
+    note.querySelectorAll(".cpick button").forEach(b => b.onclick = ()=>{
+      binEl.value = b.dataset.b; lastBin = b.dataset.b;
+      try{ localStorage.setItem("ck_bin", lastBin); }catch(e){}
+      note.querySelectorAll(".cpick button").forEach(x => x.classList.toggle("on", x === b));
+      if(navigator.vibrate) navigator.vibrate(20);
+      toast(`${b.dataset.b} chosen`);
+    });
+  }
 }
 async function loadStats(){
   const s = await j("/api/stats");
@@ -1840,6 +1881,7 @@ function onCode(text, fmt){
       binEl.value = dref; lastBin = dref; binChosenByOperator = true;
       binEl.dispatchEvent(new Event("change"));
       toast(`Drawer ${dref} chosen`);
+      showDrawer(dref);              // a divided drawer then asks which part
       return;
     }
     scanMode = "stow"; openBinRef(dref); return;
@@ -2447,8 +2489,15 @@ async function openDrawer(bin, fromStow){
           if(lo && lo.pack_qty && lo.pack_qty > 1) bits.push(Math.round(lo.pack_qty) + " per pack");
           const links = (i.reorder||[]).map(b =>
             `<a href="${b.url}" target="_blank" rel="noopener">Buy more · ${esc(b.label)}</a>`).join("");
+          const parts = d.compartments || [];
+          const moves = parts.length ? [...parts, {id: d.drawer, name: "whole drawer"}]
+              .filter(p => p.id !== i.bin)
+              .map(p => `<button class="ghost" data-mv="${esc(p.id)}" data-from="${esc(i.bin)}"
+                 data-item="${esc(i.id)}">&rarr; ${esc(p.name)}</button>`).join("") : "";
           return `<div class="have" data-id="${esc(i.id)}" data-name="${esc(i.name)}" style="cursor:pointer">
-            <div class="hn">${esc(i.name)} · <b>×${Math.round(i.qty)}</b> <span style="color:var(--muted)">›</span></div>
+            <div class="hn">${esc(i.name)} · <b>×${Math.round(i.qty)}</b>${i.compartment
+              ? ` <span class="ctag">${esc(i.compartment)}</span>` : ""} <span style="color:var(--muted)">›</span></div>
+            ${moves ? `<div class="cmove">${moves}</div>` : ""}
             <div class="hmeta${bits.length ? "" : " none"}">${bits.length ? bits.join(" · ")
                  : "no purchase linked yet — open Purchases to link one, and the price shows here"}</div>
             ${i.mpn ? `<div class="hmeta">MPN ${esc(i.mpn)}</div>` : ""}
@@ -2456,15 +2505,78 @@ async function openDrawer(bin, fromStow){
           </div>`;
         }).join("")
       : '<p class="hint">this drawer is empty</p>';
+    if(d.found && !d.is_container && !d.compartment_of) $("#dbContents").innerHTML += dividerBox(d);
     // Tapping a part opens its page in Parts -- counts, photos, purchase, reprint. The
     // buy-again links inside the card still open the store, not the part.
     $("#dbContents").querySelectorAll(".have[data-id]").forEach(el => el.onclick = (ev)=>{
-      if(ev.target.closest("a")) return;
+      if(ev.target.closest("a") || ev.target.closest("button")) return;
       $("#drawerbox").classList.remove("on");
       openPart(el.dataset.id, el.dataset.name);
     });
   }
   fillDrawerPicks("");
+  wireDividers(bin);
+}
+
+// Dividers and labels, at the bottom of a drawer's sheet. A divided drawer can carry one
+// tag for the whole drawer ("Front: ... / Back: ...") or a tag for each part.
+function dividerBox(d){
+  const parts = d.compartments || [];
+  if(parts.length) return `<div class="divbox"><span>Dividers: ${parts.map(p => esc(p.name)).join(", ")}</span>
+      <button class="ghost" data-tag="one">One label for the drawer</button>
+      <button class="ghost" data-tag="each">A label for each part</button>
+      <button class="ghost" data-split="none">Remove dividers</button></div>`;
+  return `<div class="divbox"><span>Has dividers?</span>
+      <button class="ghost" data-split="front-back">Front / back</button>
+      <button class="ghost" data-split="left-right">Left / right</button>
+      <button class="ghost" data-split="n">Sections&hellip;</button></div>`;
+}
+async function postJ(url, body){
+  return j(url, {method: "POST", headers: {"Content-Type": "application/json"},
+                 body: JSON.stringify(body)});
+}
+function wireDividers(bin){
+  const box = $("#dbContents");
+  box.querySelectorAll("button[data-mv]").forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    const r = await postJ("/api/move", {item_id: b.dataset.item, from: b.dataset.from, to: b.dataset.mv});
+    if(r && r.ok){ toast(`Moved to ${b.dataset.mv}`); openDrawer(bin); refreshMaps(); }
+    else toast((r && r.error) || "not moved", true);
+  });
+  box.querySelectorAll("button[data-split]").forEach(b => b.onclick = async ()=>{
+    let split = b.dataset.split;
+    if(split === "n"){
+      const n = prompt("How many sections, 2 to 12? (counted from the front, or from the left)");
+      if(!n) return;
+      split = n.trim();
+    }
+    if(split === "none" && !confirm(`Take the dividers out of ${bin}? Everything in it goes back to the whole drawer.`)) return;
+    const r = await postJ("/api/divide", {drawer: bin, split});
+    if(r && r.ok){
+      toast(split === "none" ? `${bin}: dividers removed` :
+            `${bin} now has ${r.compartments.map(p => p.name).join(", ")}`);
+      openDrawer(bin); loadBins(); refreshMaps();
+    } else toast((r && r.error) || "not changed", true);
+  });
+  box.querySelectorAll("button[data-tag]").forEach(b => b.onclick = async ()=>{
+    const d = await j("/api/drawer?id=" + encodeURIComponent(bin));
+    const bins = b.dataset.tag === "one" ? [bin] : (d.compartments || []).map(p => p.id);
+    if(!confirm(`Print ${bins.length === 1 ? "a label" : bins.length + " labels"}: ${bins.join(", ")}?`)) return;
+    b.disabled = true;
+    try{
+      for(const x of bins){
+        const r = await postJ("/api/print", {bin: x});
+        if(r.ok){
+          toast(`Sent ${x} · ${r.bytes}B — check it came out`);
+          if(r.clipped) toast("text shortened to fit: " + r.clipped, true);
+        } else { toast(r.error || "print failed", true); break; }
+      }
+    } finally { b.disabled = false; }
+  });
+}
+function refreshMaps(){
+  try{ if(wallCab) wallMap(wallCab); }catch(e){}
+  try{ const on = $("#cabTabs button.on"); if(on) loadMap(on.dataset.cab); }catch(e){}
 }
 $("#dbCancel").onclick = ()=> $("#drawerbox").classList.remove("on");
 $("#drawerbox").onclick = (e)=>{ if(e.target.id === "drawerbox") $("#drawerbox").classList.remove("on"); };

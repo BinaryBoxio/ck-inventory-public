@@ -665,8 +665,11 @@ def inv__bins():
     rows = con.execute(
         """SELECT b.id, b.label, b.parent_bin_id, b.size_class,
                   b.grid_row, b.grid_col,
-                  (SELECT COUNT(*) FROM stock s WHERE s.bin_id=b.id) AS used
-           FROM bins b WHERE b.parent_bin_id IS NOT NULL ORDER BY b.id"""
+                  (SELECT COUNT(*) FROM stock s WHERE s.bin_id=b.id
+                     OR s.bin_id IN (SELECT k.id FROM bins k WHERE k.parent_bin_id=b.id
+                                     AND k.size_class='compartment')) AS used
+           FROM bins b WHERE b.parent_bin_id IS NOT NULL
+             AND COALESCE(b.size_class,'') <> 'compartment' ORDER BY b.id"""
     ).fetchall()
     drawers = [dict(r) for r in rows]
     positioned = sum(1 for d in drawers

@@ -273,10 +273,17 @@ def _stow(c, body):
     # Does this drawer already carry a tag? Measured BEFORE the write: a drawer that ever
     # had a label printed, or already held anything, has one on it. The phone only
     # auto-prints for a drawer that has neither; the Print button still prints on demand.
-    drawer_labelled = bool(binid) and bool(
-        c.execute("SELECT 1 FROM stock WHERE bin_id=? LIMIT 1", (binid,)).fetchone()
+    # A compartment counts as tagged when its drawer is: the drawer's tag covers it.
+    tag_bins = [binid]
+    if binid:
+        pr = c.execute("SELECT parent_bin_id FROM bins WHERE id=? AND size_class=?",
+                       (binid, COMPARTMENT)).fetchone()
+        if pr:
+            tag_bins.append(pr["parent_bin_id"])
+    drawer_labelled = bool(binid) and any(
+        c.execute("SELECT 1 FROM stock WHERE bin_id=? LIMIT 1", (tb,)).fetchone()
         or c.execute("SELECT 1 FROM events WHERE kind='label_print' AND bin_id=? LIMIT 1",
-                     (binid,)).fetchone())
+                     (tb,)).fetchone() for tb in tag_bins)
 
     if existing:
         iid = existing["id"]
@@ -403,8 +410,12 @@ def api_stats(_):
         "items": q("SELECT COUNT(*) FROM items"),
         "confirmed": q("SELECT COUNT(*) FROM items WHERE identity_state='confirmed'"),
         "stowed": q("SELECT COUNT(*) FROM stock WHERE bin_id IS NOT NULL"),
-        "drawers_used": q("SELECT COUNT(DISTINCT bin_id) FROM stock WHERE bin_id IS NOT NULL"),
-        "drawers_total": q("SELECT COUNT(*) FROM bins WHERE parent_bin_id IS NOT NULL"),
+        "drawers_used": q("""SELECT COUNT(DISTINCT CASE WHEN b.size_class='compartment'
+                                    THEN b.parent_bin_id ELSE s.bin_id END)
+                               FROM stock s LEFT JOIN bins b ON b.id = s.bin_id
+                               WHERE s.bin_id IS NOT NULL"""),
+        "drawers_total": q("SELECT COUNT(*) FROM bins WHERE parent_bin_id IS NOT NULL "
+                           "AND COALESCE(size_class,'')<>'compartment'"),
     }
 
 
@@ -582,6 +593,138 @@ def _reorder_for(c, item_id, mpn):
     return out, (dict(last) if last else None)
 
 
+# ── dividers: one drawer, several compartments ───────────────────────────────────────
+# Some drawers and bins take dividers. A divided drawer keeps its own id and tag (C8-32)
+# and gains compartments as child locations: C8-32-F / C8-32-B (front, back), C8-32-L /
+# C8-32-R (left, right), or C8-32-1..N (sections, counted from the front or the left).
+# A compartment is a full location -- stow into it, move to it, print its own tag -- but
+# it is never a drawer of its own: maps, counts and capacity roll it up into its drawer.
+COMPARTMENT = "compartment"
+SPLITS = {"front-back": [("F", "front"), ("B", "back")],
+          "left-right": [("L", "left"), ("R", "right")]}
+
+
+def _split_codes(split):
+    if split in SPLITS:
+        return SPLITS[split]
+    try:
+        n = int(split)
+    except (TypeError, ValueError):
+        raise ValueError("split must be front-back, left-right, or a number of sections")
+    if not 2 <= n <= 12:
+        raise ValueError("a drawer can have 2 to 12 sections")
+    return [(str(i), f"section {i}") for i in range(1, n + 1)]
+
+
+def _compartments(c, drawer):
+    """[{id, code, name}] in their physical order (front to back, left to right)."""
+    out = []
+    for r in c.execute("SELECT id, label FROM bins WHERE parent_bin_id=? AND size_class=? "
+                       "ORDER BY grid_col, id", (drawer, COMPARTMENT)):
+        code = r["id"][len(drawer) + 1:]
+        name = (r["label"] or "")[len(drawer):].strip() or code
+        out.append({"id": r["id"], "code": code, "name": name})
+    return out
+
+
+def _split_kind(parts):
+    codes = {p["code"] for p in parts}
+    return ("front-back" if codes <= {"F", "B"} else "left-right" if codes <= {"L", "R"}
+            else "sections")
+
+
+def _move_stock(c, row, to_bin):
+    """Move one stock row to another location, merging with a row already there."""
+    tgt = c.execute("SELECT id, qty FROM stock WHERE item_id=? AND bin_id=?",
+                    (row["item_id"], to_bin)).fetchone()
+    if tgt:
+        c.execute("UPDATE stock SET qty=? WHERE id=?",
+                  ((tgt["qty"] or 0) + (row["qty"] or 0), tgt["id"]))
+        c.execute("DELETE FROM stock WHERE id=?", (row["id"],))
+    else:
+        c.execute("UPDATE stock SET bin_id=? WHERE id=?", (to_bin, row["id"]))
+
+
+def api_divide(body):
+    """Put dividers in a drawer, or take them out.
+
+    split: "front-back", "left-right", a number of sections (2-12), or "none" to remove
+    them. move_to: when dividing a drawer that already holds parts, the compartment code
+    they are in (F, B, L, R, 1...); left out, they stay filed under the whole drawer and
+    the drawer sheet offers to move each one. Removing dividers moves everything in the
+    compartments back into the whole drawer -- nothing is lost or left orphaned.
+    """
+    ref = (body.get("drawer") or "").strip().upper()
+    if ref.startswith("CKB:"):
+        ref = ref[4:]
+    split = str(body.get("split") or "").strip().lower()
+    c = con()
+    b = c.execute("SELECT id, parent_bin_id, size_class FROM bins WHERE id=?",
+                  (ref,)).fetchone()
+    if not b:
+        return {"ok": False, "error": f"no such location {ref!r}"}
+    if b["size_class"] == COMPARTMENT:
+        return {"ok": False, "error": f"{ref} is already a compartment; divide its drawer"}
+    if c.execute("SELECT 1 FROM bins WHERE parent_bin_id=? AND COALESCE(size_class,'')<>?",
+                 (ref, COMPARTMENT)).fetchone():
+        return {"ok": False, "error": f"{ref} is a cabinet or shelf, not a drawer"}
+    parts = _compartments(c, ref)
+    if split == "none":
+        moved = 0
+        for p in parts:
+            for r in c.execute("SELECT id, item_id, qty FROM stock WHERE bin_id=?",
+                               (p["id"],)).fetchall():
+                _move_stock(c, r, ref)
+                moved += 1
+            # History stays: what happened in the compartment is re-filed under the
+            # drawer, saying which part it was (the database will not orphan it anyway).
+            c.execute("UPDATE events SET bin_id=?, detail=TRIM(COALESCE(detail,'') || ' (was in ' "
+                      "|| ? || ')') WHERE bin_id=?", (ref, p["id"], p["id"]))
+            c.execute("DELETE FROM bins WHERE id=?", (p["id"],))
+        if parts:
+            c.execute("INSERT INTO events (ts, kind, bin_id, actor, detail) VALUES (?,?,?,?,?)",
+                      (now(), "edit", ref, actor_of(body),
+                       f"dividers removed ({len(parts)} compartments, {moved} parts back "
+                       "into the whole drawer)"))
+        c.commit()
+        return {"ok": True, "drawer": ref, "compartments": [], "moved": moved}
+    if parts:
+        return {"ok": False, "error": f"{ref} already has dividers "
+                f"({', '.join(p['name'] for p in parts)}); remove them first"}
+    try:
+        codes = _split_codes(split)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    into = (body.get("move_to") or "").strip().upper()
+    if into and into not in [k for k, _ in codes]:
+        return {"ok": False, "error": f"no compartment {into!r} in that split"}
+    for i, (code, name) in enumerate(codes):
+        c.execute("INSERT INTO bins (id, label, size_class, parent_bin_id, grid_col) "
+                  "VALUES (?,?,?,?,?)", (f"{ref}-{code}", f"{ref} {name}", COMPARTMENT, ref, i))
+    moved = 0
+    if into:
+        for r in c.execute("SELECT id, item_id, qty FROM stock WHERE bin_id=?",
+                           (ref,)).fetchall():
+            _move_stock(c, r, f"{ref}-{into}")
+            moved += 1
+    c.execute("INSERT INTO events (ts, kind, bin_id, actor, detail) VALUES (?,?,?,?,?)",
+              (now(), "edit", ref, actor_of(body),
+               f"dividers added: {', '.join(n for _, n in codes)}"))
+    c.commit()
+    return {"ok": True, "drawer": ref, "compartments": _compartments(c, ref), "moved": moved}
+
+
+def api_move(body):
+    """Move a part from one location to another (drawer, compartment, tote...)."""
+    import tools as T
+    item = (body.get("item_id") or "").strip()
+    to = (body.get("to") or "").strip().upper()
+    frm = (body.get("from") or "").strip().upper() or None
+    if not item or not to:
+        return {"ok": False, "error": "need item_id and to"}
+    return T.inv__move(item, to, from_bin=frm, actor=actor_of(body))
+
+
 def api_drawer(q):
     """Scan a drawer label -> what is in it, and how to buy it again."""
     ref = (q.get("id") or [""])[0].strip()
@@ -591,18 +734,28 @@ def api_drawer(q):
     b = c.execute("SELECT * FROM bins WHERE id=? OR label=?", (ref, ref)).fetchone()
     if not b:
         return {"drawer": ref, "found": False}
-    rows = c.execute(
-        """SELECT i.id, i.name, i.mpn, i.ck_qr, i.identity_state, s.qty, s.uom,
-                  s.count_method, s.last_counted_at
-           FROM stock s JOIN items i ON i.id = s.item_id
-           WHERE s.bin_id = ? ORDER BY i.name""", (b["id"],)).fetchall()
+    # A divided drawer lists everything in it, each part saying which compartment.
+    parts = _compartments(c, b["id"])
     items = []
-    for r in rows:
-        links, last = _reorder_for(c, r["id"], r["mpn"])
-        items.append({**dict(r), "reorder": links, "last_order": last})
-    kids = c.execute("SELECT COUNT(*) n FROM bins WHERE parent_bin_id=?",
-                     (b["id"],)).fetchone()["n"]
-    return {"drawer": b["id"], "label": b["label"], "found": True,
+    for where in [{"id": b["id"], "name": None}] + parts:
+        rows = c.execute(
+            """SELECT i.id, i.name, i.mpn, i.ck_qr, i.identity_state, s.qty, s.uom,
+                      s.count_method, s.last_counted_at
+               FROM stock s JOIN items i ON i.id = s.item_id
+               WHERE s.bin_id = ? ORDER BY i.name""", (where["id"],)).fetchall()
+        for r in rows:
+            links, last = _reorder_for(c, r["id"], r["mpn"])
+            items.append({**dict(r), "reorder": links, "last_order": last,
+                          "bin": where["id"], "compartment": where["name"]})
+    kids = c.execute("SELECT COUNT(*) n FROM bins WHERE parent_bin_id=? "
+                     "AND COALESCE(size_class,'')<>?", (b["id"], COMPARTMENT)).fetchone()["n"]
+    extra = {}
+    if parts:
+        extra = {"compartments": [dict(p, count=sum(1 for i in items if i["bin"] == p["id"]))
+                                  for p in parts], "split": _split_kind(parts)}
+    if b["size_class"] == COMPARTMENT:
+        extra["compartment_of"] = b["parent_bin_id"]
+    return {**extra, "drawer": b["id"], "label": b["label"], "found": True,
             "size_class": b["size_class"], "location": b["location"],
             "hint": b["contents_hint"], "count": len(items), "items": items,
             "project": _bin_projects(c).get(b["id"]),
@@ -1357,10 +1510,30 @@ def api_map(q):
         "AND size_class NOT LIKE '%-large' ORDER BY id", (cab,)).fetchall()]
     total = len(smalls) + len(larges) + len(other)
 
+    # Compartments (dividers) of this cabinet's drawers, rolled up into their drawer.
+    comp_of = {}
+    for r in c.execute(
+            """SELECT k.id, k.label, k.parent_bin_id FROM bins k
+               JOIN bins d ON d.id = k.parent_bin_id
+               WHERE d.parent_bin_id=? AND k.size_class=? ORDER BY k.grid_col, k.id""",
+            (cab, COMPARTMENT)).fetchall():
+        d = r["parent_bin_id"]
+        comp_of.setdefault(d, []).append(
+            {"id": r["id"], "code": r["id"][len(d) + 1:],
+             "name": (r["label"] or "")[len(d):].strip()})
+
+    def used(bid):
+        return occupied.get(bid, 0) + sum(occupied.get(p["id"], 0)
+                                          for p in comp_of.get(bid, []))
+
     def cell(bid, kind, span):
-        return {"id": bid, "kind": kind, "span": span,
-                "items": occupied.get(bid, 0), "hint": hints.get(bid),
-                "project": projs.get(bid)}
+        out = {"id": bid, "kind": kind, "span": span,
+               "items": used(bid), "hint": hints.get(bid),
+               "project": projs.get(bid)}
+        if bid in comp_of:
+            out["parts"] = [dict(p, items=occupied.get(p["id"], 0)) for p in comp_of[bid]]
+            out["split"] = _split_kind(comp_of[bid])
+        return out
 
     label = c.execute("SELECT label FROM bins WHERE id=?", (cab,)).fetchone()["label"]
     source = ("read from a photo or product page, checked when added" if own
@@ -1386,7 +1559,7 @@ def api_map(q):
                          if left else []),
                 "drawers": total, "small": 0, "large": 0,
                 "summary": ", ".join(f"{n} {k}" for k, n in by.items()),
-                "occupied": sum(1 for b in smalls + larges + other if occupied.get(b)),
+                "occupied": sum(1 for b in smalls + larges + other if used(b)),
                 "layout_source": (design or {}).get("source") or "drawn in the designer"}
 
     rows, si, li = [], 0, 0
@@ -1412,7 +1585,7 @@ def api_map(q):
             "rows": rows, "drawers": total,
             "small": len(smalls), "large": len(larges),
             "summary": f"{len(smalls)} small, {len(larges)} large",
-            "occupied": sum(1 for b in smalls + larges + other if occupied.get(b)),
+            "occupied": sum(1 for b in smalls + larges + other if used(b)),
             "layout_source": source}
 
 
@@ -2123,9 +2296,10 @@ def api_print(body):
 
     # A cabinet is anything that other bins call their parent. Asked of the DATA, not of
     # the id's shape: "C1" has no dash and "S1-A" does, and both are containers.
-    kids = c.execute("SELECT COUNT(*) n FROM bins WHERE parent_bin_id=?",
-                     (ref,)).fetchone()["n"]
+    kids = c.execute("SELECT COUNT(*) n FROM bins WHERE parent_bin_id=? "
+                     "AND COALESCE(size_class,'')<>?", (ref, COMPARTMENT)).fetchone()["n"]
     is_cabinet = kids > 0
+    parts = [] if is_cabinet else _compartments(c, ref)
 
     hint = row["contents_hint"]
     omitted = []
@@ -2154,6 +2328,31 @@ def api_print(body):
             already = re.search(r"\d+\s*-?\s*(drawer|shelf|shelves|bin)", label, re.I)
             extra = " · %d %s" % (kids, noun)
             hint = label if (already or len(label) + len(extra) > 22) else label + extra
+    elif not hint and parts:
+        # A divided drawer, one tag for all of it: each compartment that holds something
+        # says so, "Front: ... / Back: ...". A compartment's own tag (print it by its id,
+        # e.g. C8-32-B) names only what is in that compartment.
+        found = []
+        for p in parts + [{"id": ref, "name": "rest", "code": ""}]:
+            n = c.execute("""SELECT i.name FROM stock s JOIN items i ON i.id=s.item_id
+                             WHERE s.bin_id=? ORDER BY s.qty DESC""", (p["id"],)).fetchall()
+            if n:
+                tag = p["code"] if p["code"].isdigit() else p["name"].capitalize()
+                found.append((tag, [r["name"] for r in n]))
+        lim = 24 if len(found) > 1 else 40
+        bits = []
+        for tag, names in found[:2]:
+            first = names[0]
+            short = first if len(first) <= lim else (first[:lim].rsplit(" ", 1)[0]
+                                                    if " " in first[:lim] else first[:lim])
+            bits.append(f"{tag}: {short}")
+            if short != first:
+                omitted.append("shortened: " + first)
+            if len(names) > 1:
+                omitted.append(f"{len(names) - 1} more in {tag.lower()} ({'; '.join(names[1:])})")
+        for tag, names in found[2:]:
+            omitted.append(f"{tag}: {'; '.join(names)}")
+        hint = " / ".join(bits) or "empty · dividers: " + ", ".join(p["name"] for p in parts)
     elif not hint:
         # A drawer: label it with what is actually inside it right now.
         names = [r["name"] for r in c.execute(
@@ -3055,9 +3254,13 @@ def api_capacity(_):
     rows = c.execute(
         """SELECT b.parent_bin_id AS cab, b.size_class,
                   COUNT(*) AS total,
-                  SUM(CASE WHEN EXISTS (SELECT 1 FROM stock s WHERE s.bin_id = b.id)
+                  SUM(CASE WHEN EXISTS (SELECT 1 FROM stock s WHERE s.bin_id = b.id
+                                        OR s.bin_id IN (SELECT k.id FROM bins k
+                                           WHERE k.parent_bin_id = b.id
+                                             AND k.size_class = 'compartment'))
                            THEN 1 ELSE 0 END) AS used
            FROM bins b WHERE b.parent_bin_id IS NOT NULL
+             AND COALESCE(b.size_class,'') <> 'compartment'
            GROUP BY b.parent_bin_id, b.size_class""").fetchall()
 
     cabs, classes = {}, {}
@@ -3562,7 +3765,8 @@ GET_ROUTES  = {"/api/bins": api_bins, "/api/lookup": api_lookup,
                "/api/recent_purchases": api_recent_purchases}
 POST_ROUTES = {"/api/stow": api_stow, "/api/photo": api_photo,
                "/api/rebuild_usage": api_rebuild_usage,
-               "/api/bin": api_add_bin, "/api/library": api_library_post, "/api/calibrate": api_calibrate,
+               "/api/bin": api_add_bin, "/api/library": api_library_post,
+               "/api/divide": api_divide, "/api/move": api_move, "/api/calibrate": api_calibrate,
                "/api/photo_delete": api_photo_delete, "/api/vision": api_vision, "/api/link_purchase": api_link_purchase,
                "/api/print": api_print, "/api/item_update": api_item_update,
                "/api/item_delete": api_item_delete, "/api/assign": api_assign,

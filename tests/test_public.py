@@ -167,6 +167,42 @@ def main():
         r = call("/api/print", {"bin": "C1-01"})
         check("print without a printer says so", r.get("ok") is False and "printer" in r.get("error", ""), r)
 
+        # dividers: one drawer, two compartments, either one tag or one per part
+        r = call("/api/divide", {"drawer": "C1-31", "split": "front-back"})
+        check("drawer divided front / back", r.get("ok") and
+              [p["id"] for p in r.get("compartments", [])] == ["C1-31-F", "C1-31-B"], r)
+        check("dividing it twice refused",
+              call("/api/divide", {"drawer": "C1-31", "split": "left-right"}).get("ok") is False)
+        check("a cabinet cannot be divided",
+              call("/api/divide", {"drawer": "C1", "split": "front-back"}).get("ok") is False)
+        check("13 sections refused",
+              call("/api/divide", {"drawer": "C1-32", "split": "13"}).get("ok") is False)
+        r = call("/api/stow", {"name": "Brushless motor 2216", "bin": "C1-31-B", "qty": 2})
+        check("stow into the back compartment", r.get("ok"), r)
+        motor = r.get("item_id")
+        cell = {b["id"]: b for b in call("/api/map?cabinet=C1").get("blocks", [])}.get("C1-31", {})
+        check("map shows the drawer in use, back part filled", cell.get("items") == 1
+              and [(p["code"], p["items"]) for p in cell.get("parts", [])] == [("F", 0), ("B", 1)], cell)
+        d = call("/api/drawer?id=C1-31")
+        check("drawer sheet lists it as in the back", d.get("count") == 1
+              and d["items"][0].get("compartment") == "back" and not d.get("is_container"), d)
+        r = call("/api/print", {"bin": "C1-31", "dry_run": True})
+        check("one label for the divided drawer names the part",
+              r.get("ok") and (r.get("hint") or "").startswith("Back: Brushless"), r)
+        r = call("/api/print", {"bin": "C1-31-B", "dry_run": True})
+        check("a label for the back compartment alone",
+              r.get("ok") and (r.get("hint") or "").startswith("Brushless"), r)
+        r = call("/api/move", {"item_id": motor, "from": "C1-31-B", "to": "C1-31-F"})
+        check("moved front", r.get("ok") and r.get("from") == "C1-31-B", r)
+        r = call("/api/divide", {"drawer": "C1-31", "split": "none"})
+        d = call("/api/drawer?id=C1-31")
+        check("removing dividers puts parts back in the drawer", r.get("ok") and r.get("moved") == 1
+              and d.get("count") == 1 and d["items"][0].get("bin") == "C1-31"
+              and not d.get("compartments"), d)
+        r = call("/api/divide", {"drawer": "C1-32", "split": "3"})
+        check("three sections", [p["id"] for p in r.get("compartments", [])] ==
+              ["C1-32-1", "C1-32-2", "C1-32-3"], r)
+
         # Amazon CSV
         csv_text = ("Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name\n"
                     "Amazon.com,TEST-1001,2026-01-05T10:00:00Z,USD,12.99,B0TESTAAA1,2,Closed,M3 heat-set inserts 100 pcs\n"
