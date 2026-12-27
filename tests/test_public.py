@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""End-to-end check of a FRESH install: copy the app to a temp folder, start it with an
+empty database, and drive the HTTP API the phone uses.
+
+    python tests/test_public.py
+
+Exit 0 only if every check passed. Nothing is printed on a real printer, no email is
+sent and no AI is called: those need your own printer, relay and key, and the last lines
+say so (NOT MEASURED) rather than letting a pass imply them.
+"""
+import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RESULTS = []
+
+
+def check(name, ok, detail=""):
+    RESULTS.append((name, bool(ok)))
+    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail and not ok else ""))
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def main():
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="ckinv-test-"))
+    for d in ("service", "vision", "relay"):
+        shutil.copytree(ROOT / d, tmp / d, ignore=shutil.ignore_patterns(
+            "inventory.db*", "token.txt", "settings.json", "photos", "__pycache__",
+            "access.log", "certs"))
+    port = free_port()
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("CKI_") or k in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+            del env[k]
+    proc = subprocess.Popen([sys.executable, "app.py", str(port)], cwd=tmp / "service",
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(base + "/", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.25)
+        token = (tmp / "service" / "token.txt").read_text().strip()
+
+        def call(path, body=None, auth=True):
+            data = json.dumps(body).encode() if body is not None else None
+            r = urllib.request.Request(base + path, data=data,
+                                       method="POST" if data is not None else "GET")
+            r.add_header("Content-Type", "application/json")
+            if auth:
+                r.add_header("X-CK-Token", token)
+            try:
+                return json.loads(urllib.request.urlopen(r, timeout=30).read())
+            except urllib.error.HTTPError as e:
+                return {"_status": e.code}
+
+        check("new database created", (tmp / "service" / "inventory.db").exists())
+        check("API refuses without the token", call("/api/bins", auth=False).get("_status") == 401)
+
+        # settings
+        st = call("/api/settings")
+        keys = {s["key"]: s for s in st.get("settings", [])}
+        check("settings listed", "printer_host" in keys and "ai_provider" in keys)
+        r = call("/api/settings", {"values": {"printer_host": "bad host; rm -rf"}})
+        check("bad printer address refused", r.get("ok") is False)
+        r = call("/api/settings", {"values": {"printer_port": "70000"}})
+        check("out-of-range port refused", r.get("ok") is False)
+        r = call("/api/settings", {"values": {"google_api_key": "test-key-0123456789abcd"}})
+        check("secret saved", r.get("ok") and "google_api_key" in r.get("changed", []))
+        g = {s["key"]: s for s in call("/api/settings")["settings"]}["google_api_key"]
+        check("secret never read back", g.get("set") and "value" not in g
+              and "test-key-0123456789abcd" not in json.dumps(call("/api/settings")))
+        r = call("/api/settings", {"values": {"google_api_key": ""}})
+        g = {s["key"]: s for s in call("/api/settings")["settings"]}["google_api_key"]
+        check("blank secret keeps the saved key", g.get("set"))
+        call("/api/settings", {"clear": ["google_api_key"]})
+        g = {s["key"]: s for s in call("/api/settings")["settings"]}["google_api_key"]
+        check("secret can be removed", not g.get("set"))
+        r = call("/api/settings", {"values": {"ai_provider": "nonsense"}})
+        check("unknown AI provider refused", r.get("ok") is False)
+
+        # cabinets
+        r = call("/api/cabinet", {"id": "C1", "model": "AB-39"})
+        check("known model cabinet", r.get("ok") and r.get("drawers") == 39, r)
+        m = call("/api/map?cabinet=C1")
+        check("its map draws 39 drawers", m.get("drawers") == 39 and len(m.get("rows", [])) == 8, m)
+        lay = "1 large, 4 small, 1 large\n4 small\n3 large @1.5\nlarge = 2 wide"
+        r = call("/api/cabinet", {"id": "C2", "layout_text": lay, "dry_run": True})
+        check("layout text preview", r.get("ok") and r.get("drawers") == 13 and r.get("dry_run"), r)
+        check("preview created nothing", not call("/api/map?cabinet=C2").get("found"))
+        r = call("/api/cabinet", {"id": "C2", "layout_text": lay, "label": "Bench"})
+        m = call("/api/map?cabinet=C2")
+        check("cabinet from layout text", r.get("ok") and m.get("drawers") == 13
+              and m.get("cols") == 8, m)
+        check("bad layout line refused",
+              call("/api/cabinet", {"id": "C3", "layout_text": "six drawers"}).get("ok") is False)
+        check("duplicate cabinet refused", call("/api/cabinet", {"id": "C1", "drawers": 4}).get("ok") is False)
+        r = call("/api/cabinet", {"id": "S1", "drawers": 4})
+        check("plain drawer-count cabinet", r.get("ok") and r.get("drawers") == 4)
+        r = call("/api/cabinet_layout", {"url": "http://127.0.0.1:1/x"})
+        check("product link to a private address refused", r.get("ok") is False)
+
+        # stow, use, labels
+        r = call("/api/stow", {"name": "M3 x 8 socket head screw", "bin": "C1-01", "qty": 50})
+        check("stow a part", r.get("ok") and r.get("item_id"), r)
+        iid = r.get("item_id")
+        r = call("/api/use", {"item_id": iid, "qty": 5})
+        check("used some", r.get("ok") and r.get("on_hand") == 45, r)
+        check("cannot use more than on hand",
+              call("/api/use", {"item_id": iid, "qty": 999}).get("ok") is False)
+        r = call("/api/print", {"bin": "C1-01", "dry_run": True})
+        check("label preview", r.get("ok") and r.get("dry_run") and r.get("bytes", 0) > 1000, r)
+        r = call("/api/print", {"bin": "C1-01"})
+        check("print without a printer says so", r.get("ok") is False and "printer" in r.get("error", ""), r)
+
+        # Amazon CSV
+        csv_text = ("Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name\n"
+                    "Amazon.com,TEST-1001,2026-01-05T10:00:00Z,USD,12.99,B0TESTAAA1,2,Closed,M3 heat-set inserts 100 pcs\n"
+                    "Amazon.com,TEST-1001,2026-01-05T10:00:00Z,USD,8.50,B0TESTAAA2,1,Closed,PLA filament 1kg\n"
+                    "Amazon.com,TEST-1002,2026-02-01T10:00:00Z,USD,5.00,B0TESTAAA3,1,Cancelled,Cancelled thing\n")
+        r = call("/api/import_amazon_csv", {"csv": csv_text, "dry_run": True})
+        check("CSV preview", r.get("ok") and r.get("lines") == 2 and r.get("skipped", {}).get("cancelled") == 1, r)
+        r = call("/api/import_amazon_csv", {"csv": csv_text})
+        check("CSV import", r.get("ok") and r.get("purchases_added") == 2, r)
+        r = call("/api/import_amazon_csv", {"csv": csv_text})
+        check("re-import adds nothing", r.get("ok") and r.get("new_lines") == 0, r)
+        check("not an order file refused",
+              call("/api/import_amazon_csv", {"csv": "a,b\n1,2\n"}).get("ok") is False)
+        rp = call("/api/recent_purchases?days=100000")
+        check("imported purchases offered after a scan",
+              any("heat-set" in (p.get("description") or "") for p in rp.get("purchases", [])), rp)
+
+        # requests
+        r = call("/api/request", {"kind": "feature", "message": "hi"})
+        check("too-short request refused", r.get("ok") is False)
+        call("/api/settings", {"values": {"request_relay_url": f"http://127.0.0.1:{free_port()}"}})
+        r = call("/api/request", {"kind": "feature", "message": "Please add a thing."})
+        check("unreachable relay reported, not claimed sent", r.get("ok") is False and "nothing was sent" in r.get("error", ""), r)
+
+        # AI not configured: says so, does not pretend
+        call("/api/settings", {"values": {"ai_provider": "gemini"}})
+        r = call("/api/cabinet_layout", {"images_b64": ["aGVsbG8="]})
+        check("AI not set up is reported", r.get("ok") is False and "Settings" in r.get("error", ""), r)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    bad = [n for n, ok in RESULTS if not ok]
+    print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} passed")
+    print("NOT MEASURED: a real label printed, a real email sent, a real AI answer "
+          "(photo naming, cabinet reading). Test those from the Settings tab.")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

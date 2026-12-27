@@ -1,0 +1,17 @@
+# Your data and secrets never belong in git.
+service/inventory.db*
+service/token.txt
+service/peer_token.txt
+service/settings.json
+service/settings.tmp
+service/google_api_key.txt
+service/label_base_url.txt
+service/access.log
+service/photos/
+service/certs/
+staging/
+state/
+backups/
+relay/requests.jsonl
+__pycache__/
+*.pyc

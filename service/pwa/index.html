@@ -1,0 +1,3114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- maximum-scale + a 16px minimum on inputs stops iOS auto-zooming when a field is
+     focused and then leaving the page zoomed in. Anything under 16px triggers it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1318">
+<title>CK Inventory — Stow</title>
+<style>
+:root{
+  /* electric watermelon — green rind, pale pith, hot flesh, seed black */
+  --ground:#0a1410; --surface:#122019; --surface-2:#1a2e23;
+  --ink:#eafdf1; --muted:#74a68c; --rule:#22402f;
+  --brass:#ff2e74;            /* flesh — primary action */
+  --flesh-soft:#ff6fa0;
+  --good:#35e67d;             /* rind — confirmed / known */
+  --bad:#ff5a5f;
+  --pith:#d9ffe9;
+  --seed:#07100c;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;min-width:0}
+/* min-width:0 is the fix for the whole page being wider than the phone. Grid and flex
+   items default to min-width:auto, which means a long word — a contents hint, a button
+   label — refuses to shrink and pushes its column past the viewport, taking the layout
+   with it. Everything below assumes items are allowed to shrink. */
+html,body{max-width:100%;overflow-x:hidden}
+body{margin:0;background:var(--ground);color:var(--ink);
+  font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:14px 16px;border-bottom:0;position:relative;flex-wrap:nowrap}
+header h1{flex:1 1 auto}
+#stats{flex:0 0 auto;text-align:right}
+/* a watermelon slice in cross-section: rind, pith, flesh */
+header::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;
+  background:linear-gradient(90deg,
+    var(--good) 0%, var(--good) 14%,
+    var(--pith) 17%, var(--pith) 21%,
+    var(--brass) 26%, #ff1f63 60%, var(--flesh-soft) 100%)}
+h1{margin:0;font-size:15px;letter-spacing:.14em;text-transform:uppercase;
+  background:linear-gradient(90deg,var(--good),var(--brass) 60%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;font-weight:700}
+#stats{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+/* Which box am I on, and is this the current build? Two live databases exist by the
+   operator's choice, so the host must be visible or a scan can land in the wrong one
+   silently -- which already happened once. */
+#build{font-size:10.5px;color:var(--muted);opacity:.75;margin-top:2px;
+  font-variant-numeric:tabular-nums}
+main{padding:16px;display:grid;gap:14px;max-width:640px;margin:0 auto}
+label{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:6px}
+input,select,button{font:inherit;width:100%;border-radius:10px;border:1px solid var(--rule);
+  background:var(--surface);color:var(--ink);padding:14px;
+  font-size:16px}   /* 16px minimum — below this iOS zooms the page on focus */
+input:focus,select:focus{outline:2px solid var(--brass);outline-offset:1px}
+button{background:linear-gradient(180deg,#ff3d7f,#e81259);color:#fff;border:0;
+  font-weight:700;font-size:17px;padding:18px;cursor:pointer;letter-spacing:.01em;
+  box-shadow:0 6px 18px -8px #ff2e74}
+button.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--rule);
+  font-weight:500;font-size:15px;padding:13px}
+button:active{transform:translateY(1px)}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.row > *{min-width:0}
+button.ghost{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:14px}
+textarea{font:inherit;width:100%;border-radius:10px;border:1px solid var(--rule);padding:10px;box-sizing:border-box;background:var(--surface);color:var(--ink)}
+.set-card{margin-bottom:12px}
+.set-card h3{margin:0 0 8px;font-size:1.05em}
+.set-card label{display:block;margin-top:10px}
+.set-card button{margin-top:10px}
+.set-row .src{font-size:.8em;opacity:.7}
+.set-btns{display:flex;gap:8px}
+.ok-msg{color:var(--good)}
+.lay-prev{display:grid;gap:3px;margin-top:8px}
+.lay-prev div{border:1px solid var(--rule);border-radius:4px;background:var(--surface);font-size:.7em;text-align:center;padding:2px 0}
+.bad-msg{color:#c0392b}
+#video{width:100%;border-radius:12px;background:var(--seed);aspect-ratio:4/3;object-fit:cover;
+  display:none;border:2px solid var(--good)}
+#video.on{display:block}
+#hit{display:none}
+#hit.on{display:block}
+.pill{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+  padding:3px 9px;border-radius:999px;border:1px solid currentColor;font-weight:700}
+.pill.known{color:var(--good);background:#35e67d1a}
+.pill.new{color:var(--flesh-soft);background:#ff2e741a}
+#theme{position:absolute;right:16px;top:38px;font-size:16px;background:none;border:0;
+  width:auto;padding:0;cursor:pointer;opacity:.5}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+  background:var(--good);color:#042313;padding:15px 18px;border-radius:12px;font-weight:700;
+  transform:translateY(160%);transition:transform .22s;z-index:9;text-align:center;
+  box-shadow:0 10px 30px -12px #35e67d}
+#toast.on{transform:none}
+#toast.err{background:var(--bad);color:#2a0508;box-shadow:0 10px 30px -12px #ff5a5f}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+li{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted);
+  border-bottom:1px solid var(--rule);padding-bottom:7px}
+li b{color:var(--pith);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li span{color:var(--good)}
+input:focus,select:focus{outline-color:var(--good)}
+.card{border-color:var(--rule)}
+.card:focus-within{border-color:var(--good)}
+li span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.hint{font-size:12.5px;color:var(--muted);margin:0}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.modes button{font-size:13px;padding:11px 6px;white-space:normal;line-height:1.25}
+
+.chk{display:flex;align-items:center;gap:9px;margin-top:10px;font-size:13px;
+  letter-spacing:0;text-transform:none;color:var(--ink-2);cursor:pointer}
+.chk input{width:20px;height:20px;flex:0 0 auto;accent-color:var(--brass);padding:0}
+
+/* ── view tabs ────────────────────────────────────────────────────────────── */
+.viewtabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  border-bottom:1px solid var(--rule)}
+.viewtabs button{background:none;border:0;border-bottom:3px solid transparent;
+  border-radius:0;color:var(--muted);font-weight:600;font-size:13px;padding:14px 2px;
+  box-shadow:none;white-space:nowrap}
+.viewtabs button.on{color:var(--brass);border-bottom-color:var(--brass)}
+
+/* ── browse list ──────────────────────────────────────────────────────────── */
+.it{background:var(--surface);border:1px solid var(--rule);border-radius:12px;
+  padding:13px 15px;margin-bottom:10px;display:grid;gap:8px}
+.it .top{display:grid;grid-template-columns:auto 1fr auto;gap:11px;align-items:center}
+.it .th{width:44px;height:44px;border-radius:8px;object-fit:cover;background:var(--surface-2);
+  border:1px solid var(--rule)}
+.it .nm{font-weight:600;font-size:15px;line-height:1.25;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.it .meta{font-size:12px;color:var(--muted);margin-top:3px}
+.it .qv{font-variant-numeric:tabular-nums;font-weight:700;color:var(--good);font-size:17px}
+.it .edit{display:none;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.it.open .edit{display:grid}
+.it .edit input,.it .edit select{padding:11px;font-size:16px}
+.it .edit .full{grid-column:1 / -1}
+.it .danger{background:var(--bad);color:#2a0508;box-shadow:none}
+
+/* ── part detail: cost, history, projects ─────────────────────────────────── */
+/* Opened lazily, per part. Every figure here is derived from LINKED purchase lines, so
+   a part with nothing linked says so rather than showing a confident zero. */
+.it .detail{display:none;border-top:1px solid var(--rule);padding-top:10px;margin-top:2px}
+.it.open .detail{display:block}
+.dgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.dgrid .kv{background:var(--surface-2);border:1px solid var(--rule);border-radius:9px;
+  padding:9px 10px}
+.dgrid .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.dgrid .v{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+.dgrid .v.none{font-weight:500;font-size:12px;color:var(--muted)}
+.hist{margin:0;padding:0;list-style:none}
+.hist li{display:grid;grid-template-columns:1fr auto;gap:8px;padding:7px 0;
+  border-bottom:1px solid var(--rule);font-size:12.5px}
+.hist li:last-child{border-bottom:0}
+.hist .h2{color:var(--muted);font-size:11.5px;margin-top:2px}
+.hist .amt{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.hist .cx{color:var(--muted);text-decoration:line-through}
+.sug{border:1px solid var(--rule);border-radius:10px;padding:9px 11px;margin-top:7px;background:var(--surface-2)}
+.sug-t{font-size:13px;font-weight:600}
+.sug-m{font-size:11.5px;color:var(--muted);margin-top:2px}
+.sug-link{margin-top:7px;width:auto;padding:6px 16px}
+.buyagain{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0 4px}
+.buyagain a{display:inline-block;padding:8px 12px;border-radius:9px;font-size:12.5px;
+  font-weight:600;text-decoration:none;background:var(--surface-2);
+  border:1px solid var(--rule);color:var(--ink)}
+.assign{display:grid;grid-template-columns:auto 1fr 64px auto;gap:7px;margin-top:9px}
+.split{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 2px;font-size:13px}
+.split b{font-size:16px;font-variant-numeric:tabular-nums}
+.split .av b{color:var(--good)}
+.resv{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px}
+.resv .projtag{margin:0}
+.resv button{width:auto;padding:6px 10px;font-size:12.5px;margin-left:auto}
+.it .qv small{display:block;font-size:10.5px;font-weight:600;color:var(--brass);text-align:right}
+.assign input,.assign select{padding:10px;font-size:14px}
+.assign button{width:auto;padding:10px 13px;font-size:13px;font-weight:600}
+.projtag{display:inline-block;font-size:11px;font-weight:600;padding:3px 8px;
+  border-radius:999px;background:#ff2e741f;color:var(--brass);margin:0 5px 5px 0}
+.capbar{display:grid;gap:5px;margin-top:9px}
+.capbar .row{display:grid;grid-template-columns:64px 1fr auto;gap:8px;align-items:center;
+  font-size:12px}
+.capbar .track{height:7px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.capbar .fill{height:100%;background:var(--good)}
+.capbar .fill.warn{background:var(--flesh-soft)}
+.capbar .fill.full{background:var(--brass)}
+.capbar .n{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* Gaps, shown as work you can do -- not a completeness score. Ranking parts by a score
+   invites filling fields to move a number, which is how an inventory acquires confident
+   wrong data. */
+#attn .ahead{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#attn .arow{display:grid;grid-template-columns:auto 1fr;gap:9px;align-items:center;
+  padding:9px 0;border-top:1px solid var(--rule);cursor:pointer}
+#attn .an{font-variant-numeric:tabular-nums;font-weight:700;font-size:15px;
+  color:var(--flesh-soft);min-width:26px;text-align:right}
+#attn .al{font-size:12.5px;color:var(--muted);line-height:1.3}
+#attn .arow.on .al{color:var(--ink)}
+#attn .names{grid-column:1 / -1;font-size:12px;color:var(--muted);padding:2px 0 4px 35px;
+  display:none}
+#attn .arow.on + .names{display:block}
+#attn .names b{color:var(--ink);font-weight:600}
+.dshots{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0 2px}
+.dshot{position:relative;width:62px;height:62px;border-radius:8px;overflow:hidden;
+  border:1px solid var(--rule);background:var(--surface-2);flex:0 0 auto}
+.dshot img{width:100%;height:100%;object-fit:cover;display:block}
+.dshot .x{position:absolute;top:2px;right:2px;width:20px;height:20px;padding:0;
+  border-radius:99px;background:#000b;color:#fff;font-size:13px;line-height:20px;
+  border:0;box-shadow:none;font-weight:700}
+.projtag{cursor:pointer}
+/* Count controls, one row per drawer. The drawer is named ON the row, so there is no
+   add-versus-replace mode to remember here. */
+.counts{display:grid;gap:7px;margin:4px 0 12px}
+.crow{display:grid;grid-template-columns:auto 42px 1fr 42px auto;gap:7px;align-items:center}
+.crow .cb{font-family:"IBM Plex Mono",monospace;font-size:12.5px;font-weight:600;
+  color:var(--ink);min-width:58px}
+.crow .cqty{padding:9px;font-size:15px;text-align:center;font-variant-numeric:tabular-nums}
+.crow .cminus,.crow .cplus{width:auto;padding:9px 0;font-size:17px;font-weight:700}
+.crow .cset{width:auto;padding:9px 12px;font-size:12.5px;font-weight:600}
+.reprint{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.reprint .p-lbl{width:auto;padding:9px 12px;font-size:12.5px;font-weight:600}
+
+/* ── purchase pool ────────────────────────────────────────────────────────── */
+/* A pool row is HISTORY, not stock. It is deliberately shaped unlike an item row: no
+   quantity badge, no edit fields, and the price is the loudest thing on it, because the
+   question being asked here is "what did I pay and when", not "how many do I have". */
+.pu{background:var(--surface);border:1px solid var(--rule);border-radius:12px;
+  padding:12px 14px;margin-bottom:9px;display:grid;gap:7px}
+.pu .top{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start}
+/* Only present when the purchase is linked to a part that has been photographed. No
+   placeholder: a grey square meaning "no photo" and one meaning "still loading" are
+   indistinguishable at a bench. */
+.pu .pth{width:42px;height:42px;border-radius:7px;object-fit:cover;
+  border:1px solid var(--rule);background:var(--surface-2)}
+.pu .nm{font-weight:600;font-size:14.5px;line-height:1.3;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.pu .meta{font-size:12px;color:var(--muted);margin-top:4px}
+.pu .amt{font-variant-numeric:tabular-nums;font-weight:700;font-size:16px;
+  color:var(--good);white-space:nowrap;text-align:right}
+.pu .amt small{display:block;font-weight:500;font-size:11px;color:var(--muted);
+  margin-top:2px}
+.pu .tag{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.04em;
+  padding:2px 7px;border-radius:999px;text-transform:uppercase;margin-right:6px}
+.pu .t-buy{background:#35e67d1f;color:var(--good)}
+.pu .t-cart{background:#ff6fa01f;color:var(--flesh-soft)}
+.pu .t-cx{background:#ffffff14;color:var(--muted);text-decoration:line-through}
+.pu .t-link{background:#ff2e741f;color:var(--brass)}
+.pu .acts{display:none;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));
+  padding-top:3px}
+.pu.open .acts{display:grid}
+.pu .acts a.btn{display:block;text-align:center;text-decoration:none;padding:11px;
+  border-radius:10px;background:var(--surface-2);border:1px solid var(--rule);
+  color:var(--ink);font-weight:600;font-size:14px}
+.pu .acts .wide{grid-column:1 / -1}
+.prow{display:flex;justify-content:space-between;align-items:center;margin-top:9px;gap:10px}
+#linkbox,#drawerbox{position:fixed;inset:0;background:#000a;display:none;z-index:60;
+  align-items:flex-end}
+#linkbox.on,#drawerbox.on{display:flex}
+#drawerbox .sheet{background:var(--surface);width:100%;max-height:80vh;overflow:auto;
+  border-radius:16px 16px 0 0;padding:18px 16px 26px;border-top:1px solid var(--rule)}
+#drawerbox h3{margin:0 0 8px;font-size:16px;color:var(--good)}
+#drawerbox .pick{padding:13px 12px;border:1px solid var(--rule);border-radius:10px;
+  margin-top:8px;background:var(--surface-2);font-size:14.5px;font-weight:600}
+#drawerbox .pick .w{font-size:12px;color:var(--muted);font-weight:500;margin-top:3px}
+#drawerbox .have{padding:10px 12px;border:1px solid var(--rule);border-radius:10px;
+  margin-bottom:8px;background:#35e67d0f;font-size:14px}
+#drawerbox .have .hn{font-size:14px}
+#drawerbox .have .hmeta{font-size:12px;color:var(--muted);margin-top:3px}
+#drawerbox .have .hmeta.none{color:var(--flesh-soft)}
+#drawerbox .have .hbuy{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+#drawerbox .have .hbuy a{display:inline-block;padding:5px 10px;border-radius:8px;font-size:11.5px;
+  font-weight:600;text-decoration:none;background:var(--surface-2);border:1px solid var(--rule);color:var(--ink)}
+#drawerbox input{margin-top:4px}
+.segs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 2px}
+.segs button{padding:9px 6px;font-size:12.5px;font-weight:600;border-radius:9px;
+  background:var(--surface-2);border:1px solid var(--rule);color:var(--muted);
+  box-shadow:none}
+.segs button.on{background:var(--brass);border-color:var(--brass);color:#fff}
+.pick .row2{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;
+  margin-top:9px}
+.pick .ack{padding:8px 11px;font-size:12px;font-weight:600;border-radius:8px;width:auto;
+  background:var(--surface);border:1px solid var(--rule);color:var(--muted);box-shadow:none}
+.pick .lo{font-size:11.5px;color:var(--flesh-soft);font-weight:600}
+#linkbox .sheet{background:var(--surface);width:100%;max-height:78vh;overflow:auto;
+  border-radius:16px 16px 0 0;padding:18px 16px 26px;border-top:1px solid var(--rule)}
+#linkbox h3{margin:0 0 4px;font-size:16px}
+#linkbox .pick{padding:13px 12px;border:1px solid var(--rule);border-radius:10px;
+  margin-top:8px;background:var(--surface-2);font-size:14.5px;font-weight:600}
+#linkbox .pick .w{font-size:12px;color:var(--muted);font-weight:500;margin-top:3px}
+
+/* ── confirm-a-guess card ─────────────────────────────────────────────────── */
+/* "have I bought this before?" — offered while stowing, never auto-applied */
+#sugg{border-color:var(--good);background:#35e67d0d}
+#psugg{border-color:var(--brass);background:#ff2e740a}
+#psugg .q{font-size:15px;font-weight:600;color:var(--ink);line-height:1.3}
+#psugg .s{font-size:12.5px;color:var(--muted);margin-top:5px}
+#psugg .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+#psugg button{padding:11px 10px;font-size:13.5px;font-weight:600}
+#sugg .q{font-size:15px;font-weight:600;color:var(--ink);line-height:1.3}
+#sugg .s{font-size:12.5px;color:var(--muted);margin-top:5px}
+#sugg .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:11px}
+#sugg .btns .wide{grid-column:1 / -1}
+#sugg button{padding:11px 10px;font-size:13.5px;font-weight:600}
+
+#confirm{border-color:var(--brass);background:#ff2e740f}
+#confirm .q{font-size:17px;font-weight:600;color:var(--ink);line-height:1.3}
+#confirm .s{font-size:12.5px;color:var(--muted);margin-top:5px}
+#confirm .btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+
+/* ── photo strip ──────────────────────────────────────────────────────────── */
+.shots{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.shot{position:relative;width:78px;height:78px;border-radius:9px;overflow:hidden;
+  border:2px solid var(--good);background:var(--seed);flex:0 0 auto}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+.shot .x{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;
+  background:rgba(0,0,0,.72);color:#fff;font-size:14px;line-height:22px;text-align:center;
+  cursor:pointer;font-weight:700}
+.shot.pending{border-color:var(--brass);opacity:.6}
+.shot .tag{position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.65);
+  color:var(--good);font-size:9px;text-align:center;padding:1px 0}
+
+/* ── visual drawer picker ─────────────────────────────────────────────────── */
+.cabtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.cabtabs button{width:auto;flex:0 0 auto;padding:9px 14px;font-size:14px;font-weight:600;
+  background:var(--surface-2);color:var(--muted);border:1px solid var(--rule);box-shadow:none}
+.cabtabs button.on{background:var(--brass);color:#fff;border-color:var(--brass)}
+#mapWrap{overflow-x:auto;max-width:100%}
+#map,#wallMap{display:grid;gap:5px}
+.mrow{display:grid;gap:5px}
+.mface{font:600 10.5px/1 "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--muted);margin:10px 0 4px}
+.cell{border:1px solid var(--rule);border-radius:7px;background:var(--surface-2);
+  color:var(--muted);font-size:12px;font-weight:600;padding:10px 2px;text-align:center;
+  cursor:pointer;user-select:none;line-height:1.2;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.cell.used{background:#35e67d1f;border-color:var(--good);color:var(--good)}
+.cell.sel{background:var(--brass);border-color:var(--brass);color:#fff;
+  box-shadow:0 0 0 2px var(--brass) inset}
+/* On a phone, eight columns leaves ~40px per drawer — a contents hint there is an
+   unreadable smear that also fights for width. Show the number only; the hint returns on
+   a tablet, and tapping any drawer prints its contents under the map either way. */
+.cell small{display:none}
+@media (min-width:700px){
+  .cell small{display:block;font-size:11px;font-weight:400;opacity:.8;
+    max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+@media (min-width:820px){          /* iPad and up: bigger targets, readable hints */
+  .cell{font-size:15px;min-height:62px;padding:14px 4px}
+  .cell small{font-size:11px}
+  #map{min-width:0}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🍉 CK Inventory · Stow</h1>
+  <div id="stats">—</div>
+  <div id="build">{{HOST}} · {{BUILD}}</div>
+</header>
+
+<div class="viewtabs">
+  <button id="tabStow" class="on">Stow</button>
+  <button id="tabWall">Wall</button>
+  <button id="tabBrowse">Parts</button>
+  <button id="tabPool">Purchases</button>
+  <button id="tabSet" aria-label="Settings">⚙︎</button>
+</div>
+
+<main id="browse" style="display:none">
+  <div class="card">
+    <label for="bq">Find anything</label>
+    <input id="bq" placeholder="name, MPN, barcode, drawer">
+    <button class="ghost" id="bScan" style="margin-top:9px">📷 Scan to find a part</button>
+  </div>
+  <div class="card" id="nameProps" style="display:none"></div>
+  <div class="card" id="valCard" style="display:none"></div>
+  <div class="card" id="lowstock" style="display:none;border-color:var(--flesh)"></div>
+  <div id="catChips" class="cabtabs" style="flex-wrap:wrap;margin-bottom:10px"></div>
+  <div id="attn" class="card" style="display:none"></div>
+  <div id="blist"></div>
+  <div class="card" id="exportCard">
+    <label>Export your data</label>
+    <div class="row">
+      <a class="ghost" id="expCsv" href="#" target="_blank" rel="noopener" download
+         style="text-align:center;text-decoration:none;padding:11px;border-radius:10px">⬇ Parts as CSV</a>
+      <a class="ghost" id="expZip" href="#" target="_blank" rel="noopener" download
+         style="text-align:center;text-decoration:none;padding:11px;border-radius:10px">⬇ Everything (zip)</a>
+    </div>
+    <p class="hint" style="margin-top:8px">One row per part — counts, drawers, last price. The
+      zip holds every table for a full backup. Unknown quantities export blank, never zero.</p>
+    <button class="ghost" id="recalcBtn" style="margin-top:8px">↻ Recompute reorder points from usage</button>
+    <p class="hint" style="margin-top:6px">Reorder points are learned from what you actually
+      use — parts never consumed get none, rather than a guessed threshold.</p>
+  </div>
+</main>
+
+<main id="wall" style="display:none">
+  <div class="card">
+    <div class="prow" style="margin-top:0">
+      <div><b>The wall</b><div class="hint">tap a drawer to see it or fill it</div></div>
+      <button class="ghost" id="queueBtn" style="width:auto;padding:9px 13px">Awaiting a bin</button>
+      <button class="ghost" id="cabTagBtn" style="width:auto;padding:9px 13px"
+              title="print a tag for the cabinet itself">🏷 Cabinet tag</button>
+    </div>
+    <div id="cap" class="capbar"></div>
+    <div id="wallTabs" class="cabtabs" style="margin-top:12px"></div>
+    <div id="wallMapWrap"><div id="wallMap"></div></div>
+    <div id="wallNote" class="hint" style="margin-top:8px"></div>
+  </div>
+</main>
+
+<main id="pool" style="display:none">
+  <div class="card">
+    <label for="pq">Search everything you have ever bought</label>
+    <input id="pq" placeholder="bearing, ESP32, BNC, order number…">
+    <div class="prow">
+      <label class="chk"><input type="checkbox" id="pUnlinked"> only unlinked</label>
+      <div id="poolStat" class="hint"></div>
+    </div>
+  </div>
+  <div id="plist"></div>
+</main>
+
+<main id="settings" style="display:none">
+  <div id="setGroups"></div>
+
+  <div class="card set-card">
+    <h3>Cabinets</h3>
+    <div id="cabList" class="hint"></div>
+    <label for="cabId">New cabinet id</label>
+    <input id="cabId" placeholder="C1" maxlength="12" autocapitalize="characters">
+    <label for="cabModel">What it is</label>
+    <select id="cabModel"></select>
+    <div id="cabAiRow" style="display:none">
+      <p class="hint">Take a photo of the cabinet's front, or pick its product picture, or
+        paste the link to where you bought it. The AI counts the drawers; you check the rows
+        before anything is added.</p>
+      <input id="cabPhoto" type="file" accept="image/*">
+      <input id="cabUrl" type="url" inputmode="url" placeholder="or paste a product link">
+      <button id="cabRead" class="ghost">Read the layout</button>
+      <label for="cabLayout">Drawer rows, top to bottom</label>
+      <textarea id="cabLayout" rows="6" placeholder="6 small&#10;1 large, 4 small, 1 large&#10;3 large @1.7&#10;large = 2 wide"></textarea>
+      <div class="hint">One line per row. "@1.7" = that row is 1.7 small drawers tall.
+        "large = 2 wide" = a large drawer is two small ones wide.</div>
+      <div id="cabPreview"></div>
+    </div>
+    <div id="cabCountRow" style="display:none">
+      <label for="cabCount">How many drawers</label>
+      <input id="cabCount" type="number" min="1" max="200" inputmode="numeric">
+    </div>
+    <label for="cabLabel">Name (optional)</label>
+    <input id="cabLabel" placeholder="Bench wall, left">
+    <button id="cabAdd" class="ghost">Add cabinet</button>
+    <div id="cabMsg" class="hint"></div>
+  </div>
+
+  <div class="card set-card">
+    <h3>Amazon purchases</h3>
+    <p class="hint">This app never asks for your Amazon password. Instead, download your
+      order history from Amazon and load the file here. Personal account: Account &rarr;
+      <b>Request your data</b> &rarr; <b>Your Orders</b>. Amazon emails a zip; open it and
+      pick <b>Retail.OrderHistory.1.csv</b>. Amazon Business: <b>Business Analytics</b>
+      &rarr; <b>Reports</b> &rarr; orders CSV. Loading a newer file later only adds orders
+      that are new.</p>
+    <input id="amzFile" type="file" accept=".csv,text/csv">
+    <div id="amzMsg" class="hint"></div>
+    <button id="amzGo" class="ghost" style="display:none">Import these purchases</button>
+  </div>
+
+  <div class="card set-card">
+    <h3>Send a request</h3>
+    <p class="hint">Ask for API access, suggest a feature, report a bug, or ask a question.
+      It goes to the CK Inventory maintainer by email. Only what you type here is sent.</p>
+    <label for="rqKind">About</label>
+    <select id="rqKind">
+      <option value="api_access">API access</option>
+      <option value="feature">A feature idea</option>
+      <option value="bug">Something is broken</option>
+      <option value="question">A question</option>
+      <option value="other">Something else</option>
+    </select>
+    <label for="rqMsg">Message</label>
+    <textarea id="rqMsg" rows="5" maxlength="4000"></textarea>
+    <label for="rqName">Your name (optional)</label>
+    <input id="rqName" maxlength="80" autocomplete="name">
+    <label for="rqMail">Reply to (optional email, so an answer can come back)</label>
+    <input id="rqMail" type="email" autocomplete="email" inputmode="email">
+    <button id="rqSend" class="ghost">Send request</button>
+    <div id="rqMsgOut" class="hint"></div>
+  </div>
+</main>
+
+<main id="stow">
+  <video id="video" playsinline muted></video>
+
+  <div class="card">
+    <label for="code">Barcode</label>
+    <input id="code" inputmode="text" autocomplete="off" autocapitalize="off"
+           placeholder="scan, or type / paste a code">
+    <div class="row" style="margin-top:10px">
+      <button class="ghost" id="camBtn">📷 Scan</button>
+      <button class="ghost" id="noCode">No barcode</button>
+    </div>
+    <!-- input[capture] opens the NATIVE camera, which works over plain http.
+         getUserMedia is the thing that needs HTTPS; the file picker does not. -->
+    <input id="shotInput" type="file" accept="image/*" capture="environment" hidden>
+    <input id="libInput"  type="file" accept="image/*" multiple hidden>
+    <input id="scanShot"  type="file" accept="image/*" capture="environment" hidden>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button class="ghost" id="shotBtn">📸 Take a photo</button>
+      <button class="ghost" id="libBtn">🖼 Add photos</button></div>
+    <div id="shots" class="shots"></div>
+    <button class="ghost" id="idFromPhoto" style="margin-top:8px;display:none">
+      🔎 Identify from the photo</button>
+    <div id="shotMsg" class="hint" style="margin-top:6px"></div>
+  </div>
+
+  <div class="card" id="hit"></div>
+  <div class="card" id="confirm" style="display:none"></div>
+  <div class="card" id="sugg" style="display:none"></div>
+  <div class="card" id="recentBuy" style="display:none"></div>
+  <div class="card" id="psugg" style="display:none"></div>
+
+  <div class="card">
+    <label for="name">What is it <span id="nameHint" style="text-transform:none;letter-spacing:0;color:var(--flesh-soft)"></span></label>
+    <input id="name" placeholder="type the text printed on the label">
+    <ul id="matches" style="margin-top:10px"></ul>
+  </div>
+
+  <div class="card">
+    <label>Pick the drawer</label>
+    <div id="cabTabs" class="cabtabs"></div>
+    <div id="mapWrap"><div id="map"></div></div>
+    <div id="mapNote" class="hint" style="margin-top:8px"></div>
+    <button class="ghost" id="browseQueue" style="margin-top:8px">⋯ Browse items waiting to be stowed</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label for="bin">Drawer</label>
+        <select id="bin"></select>
+      </div>
+      <div>
+        <label for="qty">Quantity</label>
+        <input id="qty" type="number" inputmode="numeric" value="1" min="0" step="1">
+      </div>
+    </div>
+    <p class="hint" style="margin-top:10px">Drawer stays selected — fill one drawer, then move on.</p>
+    <label class="chk"><input type="checkbox" id="autoPrint" checked> Print a label automatically for a drawer that has no tag yet</label>
+  </div>
+
+  <div class="row">
+    <button id="save">✓ Stow it</button>
+    <button class="ghost" id="printBtn">🏷️ Print label</button>
+  </div>
+  <p class="hint" style="margin-top:8px">Nothing is saved until you tap the green button —
+    it says exactly what it will do. Changing a quantity on its own saves nothing.</p>
+  <button class="ghost" id="clearBtn" style="margin-top:8px;width:100%">✕ Clear — start over (stays on the next empty drawer)</button>
+
+  <div class="card">
+    <label>Just stowed</label>
+    <ul id="recent"></ul>
+  </div>
+</main>
+
+<div id="drawerbox"><div class="sheet">
+  <h3 id="dbTitle">Drawer</h3>
+  <div id="dbContents"></div>
+  <div class="prow"><b style="font-size:14px">Put something here</b>
+    <span class="hint" id="dbQueueNote"></span></div>
+  <div class="segs">
+    <button id="segQueue" class="on">Awaiting a bin</button>
+    <button id="segLoose">Not in a drawer</button>
+  </div>
+  <input id="dbQ" placeholder="or search everything you own">
+  <div id="dbList"></div>
+  <button class="ghost" id="dbCancel" style="margin-top:12px">Close</button>
+</div></div>
+
+<div id="linkbox"><div class="sheet">
+  <h3>Link to something on the shelf</h3>
+  <p class="hint" id="linkWhat"></p>
+  <input id="linkQ" placeholder="filter your stowed parts">
+  <div id="linkList"></div>
+  <button class="ghost" id="linkCancel" style="margin-top:12px">Cancel</button>
+</div></div>
+
+<div id="toast"></div>
+
+<script src="vendor/zxing.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const codeEl=$("#code"), nameEl=$("#name"), binEl=$("#bin"), qtyEl=$("#qty"), hitEl=$("#hit");
+let lastBin = localStorage.getItem("ck_bin") || "";
+let codeKind = "upc";
+
+function toast(msg, bad){
+  const t=$("#toast"); t.textContent=msg; t.className = "on" + (bad?" err":"");
+  clearTimeout(t._t); t._t=setTimeout(()=>t.className="",2200);
+  if(!bad && navigator.vibrate) navigator.vibrate(35);
+}
+
+// The token arrives once as ?k=… on the first load, is stored, and is then sent as a
+// header on every call — so it stops appearing in the URL bar, in history, and in any
+// screenshot of the bench.
+const TOK = (()=>{
+  const u = new URL(location.href);
+  const k = u.searchParams.get("k");
+  if(k){ try{ localStorage.setItem("ck_tok", k); }catch(e){}
+         u.searchParams.delete("k"); history.replaceState({}, "", u); return k; }
+  try{ return localStorage.getItem("ck_tok") || ""; }catch(e){ return ""; }
+})();
+
+async function j(url,opt){
+  opt = opt || {};
+  opt.headers = Object.assign({}, opt.headers, TOK ? {"X-CK-Token": TOK} : {});
+  const r = await fetch(url, opt);
+  if(r.status === 401){ needAuth(); return {error:"unauthorized"}; }
+  return r.json();
+}
+
+// An unauthorised app should say so ONCE, plainly, and stop — not paint "undefined" into
+// every field behind a toast that hides the screen. This origin simply has no token yet.
+let authShown = false;
+function needAuth(){
+  if(authShown) return;
+  authShown = true;
+  document.body.innerHTML =
+    `<div style="padding:44px 24px;max-width:520px;margin:0 auto;text-align:center">
+       <div style="font-size:44px">🔒</div>
+       <h2 style="font-family:system-ui;margin:14px 0 6px;color:var(--ink)">Not authorised here</h2>
+       <p style="color:var(--muted);font-size:15px;line-height:1.5">
+         This address hasn't been unlocked yet. Each address is separate —
+         <b style="color:var(--ink)">${location.host}</b> needs its own one-time link.</p>
+       <p style="color:var(--muted);font-size:14px;margin-top:18px">
+         Scan the QR again, or open this page with <code>?k=</code> and your token on the end.</p>
+     </div>`;
+}
+
+// The operator's choice outranks any refresh. Set the moment they touch the picker and
+// cleared only when a stow completes, so a background poll can never move the drawer out
+// from under a scan in progress.
+let binChosenByOperator = false;
+if (typeof binEl !== "undefined" && binEl) {
+  binEl.addEventListener("change", ()=>{
+    binChosenByOperator = true;
+    qtyMeaning = null;   // an answer for the old drawer does not carry to this one
+    lastBin = binEl.value;
+    try{ localStorage.setItem("ck_bin", lastBin); }catch(e){}
+  });
+}
+
+// Every drawer with its occupancy, from the last /api/bins, so the picker can advance
+// without another round trip mid-stow.
+let binMeta = [];
+
+// COMBINE + STRAY-STOW guards (operator, 2026-12-23).
+// unknownCode: the last scanned code that matched no part. combineCode: that code, kept
+// when the operator then picks an EXISTING part from the name search, so the stow saves it
+// as an alias of that part instead of throwing it away. combineTarget: the part picked.
+// stowChoice: drawers an already-stowed part lives in, until the operator says "add to"
+// one of them or "new bin" -- so the auto-advanced empty drawer cannot quietly take it.
+// shareBin: a drawer the operator agreed may hold a second, different part.
+let unknownCode = null, combineCode = null, combineTarget = null;
+let stowChoice = null, shareBin = null;
+
+// The SECOND question when a part goes into a drawer that already holds it: does the
+// number in the box mean "this many more" or "this is the total"? Both are normal at a
+// bench and they differ by the whole existing count. Asked from the "Add to" button and
+// again whenever the server answers needs_mode -- the server is the one that knows.
+function askQtyMeaning(bin, has){
+  has = Math.round(Number(has) || 0);
+  qtyMeaning = null;
+  stowExisting = true; stowExistingBin = bin;
+  hitEl.className = "card on";
+  let mrow = hitEl.querySelector(".qmeaning");
+  if(!mrow){
+    mrow = document.createElement("div");
+    mrow.className = "modes qmeaning";
+    hitEl.appendChild(mrow);
+  }
+  mrow.innerHTML =
+    `<button class="ghost" id="qAdd">＋ Add this many to the ${has}</button>
+     <button class="ghost" id="qSet">Recount — the drawer holds what I type</button>`;
+  $("#nameHint").textContent = `— ${bin} has ${has}. Say whether your number adds to that or replaces it.`;
+  $("#qAdd").onclick = ()=>{
+    qtyMeaning = "add"; stowMode = "add";
+    $("#qAdd").style.borderColor = "var(--good)";
+    $("#qSet").style.borderColor = "var(--rule)";
+    $("#nameHint").textContent = `— adding to the ${has} already in ${bin} · no new label`;
+    $("#autoPrint").checked = false;
+    qtyEl.focus();
+  };
+  $("#qSet").onclick = ()=>{
+    qtyMeaning = "set"; stowMode = "set";
+    $("#qSet").style.borderColor = "var(--good)";
+    $("#qAdd").style.borderColor = "var(--rule)";
+    $("#nameHint").textContent = `— recount: ${bin} will hold exactly what you type`;
+    qtyEl.focus();
+  };
+  qtyEl.focus();
+}
+
+// The next EMPTY drawer after `used`: later in the same cabinet first, then the following
+// cabinets in wall order, then wrap to earlier gaps. binMeta is from the LAST /api/bins,
+// which predates the stow that just happened -- so the drawer just filled is marked used
+// here, or it came straight back as "the next empty one" and a full cabinet never let go.
+function nextFreeBin(used){
+  if(!used || !binMeta.length) return null;
+  const hit = binMeta.find(b => b.id === used);
+  if(hit && !hit.used) hit.used = 1;
+  const parse = id => { const m = String(id).match(/^(.*)-(\d+)$/);
+                        return m ? { cab: m[1], n: parseInt(m[2], 10) } : null; };
+  const at = parse(used);
+  if(!at) return null;
+  const cabs = [];
+  binMeta.forEach(b => { const p = parse(b.id); if(p && !cabs.includes(p.cab)) cabs.push(p.cab); });
+  const free = binMeta.filter(b => !b.used && b.id !== used)
+    .map(b => ({ id: b.id, ...parse(b.id) })).filter(b => b.cab != null && !isNaN(b.n));
+  const ci = cabs.indexOf(at.cab);
+  // STAY IN THIS CABINET while it has an empty drawer: the next one after this drawer,
+  // else wrap round to its earlier gaps -- only then the next cabinet. The first version
+  // ranked a same-cabinet gap BELOW every other cabinet, so stowing into C5-24 (a big
+  // side drawer, numbered after the small ones) jumped to shelf S1 while C5-14..20 sat
+  // empty. Reported by the operator.
+  const rank = b => {
+    const off = (cabs.indexOf(b.cab) - ci + cabs.length) % cabs.length;
+    if (off === 0) return b.n > at.n ? 0 : 1;
+    return off + 1;
+  };
+  // ...and within the wrap, keep numeric order from the start of the cabinet.
+  free.sort((a, b) => rank(a) - rank(b) || a.n - b.n);
+  return free.length ? free[0].id : null;
+}
+
+async function loadBins(){
+  const d = await j("/api/bins");
+  // Preserve whatever is selected RIGHT NOW across the rebuild. Re-selecting `lastBin`
+  // unconditionally is what threw away an in-progress choice every 2.5 seconds.
+  binMeta = d.drawers || [];
+  const keep = binEl.value || lastBin;
+  binEl.innerHTML = '<option value="">— unbinned —</option>' + d.drawers.map(b =>
+    `<option value="${b.id}"${b.id===keep?" selected":""}>${b.id}${b.used?" · "+b.used:""}</option>`
+  ).join("");
+  if(keep && binEl.value !== keep) binEl.value = keep;
+  if(!d.cabinets) return;
+  $("#cabTabs").innerHTML = d.cabinets.map(c =>
+    `<button data-cab="${c.id}">${c.id}</button>`).join("");
+  $("#cabTabs").querySelectorAll("button").forEach(b =>
+    b.onclick = ()=> loadMap(b.dataset.cab));
+  const start = (lastBin && lastBin.split("-")[0]) || d.cabinets[0].id;
+  loadMap(start);
+}
+
+// ── visual drawer picker ─────────────────────────────────────────────────────
+// A 188-entry dropdown is unusable at a bench. The cabinet is a picture of itself:
+// wide drawers render wide, anything with stock in it is green, tap to select.
+async function loadMap(cab){
+  $("#cabTabs").querySelectorAll("button").forEach(b =>
+    b.classList.toggle("on", b.dataset.cab === cab));
+  const d = await j("/api/map?cabinet=" + encodeURIComponent(cab));
+  const map = $("#map");
+  if(!d.found){ map.innerHTML = ""; return; }
+  // Draw the cabinet as it physically is: correct column count, large drawers spanning
+  // the width they really occupy, taller rows where the drawers really are taller, and
+  // short rows centred under the full-width ones rather than jammed left.
+  const cols = d.cols || 8;
+  map.innerHTML = d.rows.map(row => {
+    const used = row.cells.reduce((n,c)=> n + (c.span||1), 0);
+    const pad  = used < cols ? Math.floor((cols - used)/2) : 0;
+    return (row.label ? `<div class="mface">${esc(row.label)}</div>` : "") +
+      `<div class="mrow" style="grid-template-columns:repeat(${cols},minmax(0,1fr));
+                 min-height:${Math.round(46*(row.units||1))}px">` +
+      (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
+      row.cells.map(c =>
+        `<div class="cell${c.items?" used":""}${c.id===binEl.value?" sel":""}"
+              style="grid-column:span ${c.span||1}" data-id="${c.id}"
+              >${c.id.split("-")[1]}${(c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+      `</div>`;
+  }).join("");
+  map.querySelectorAll(".cell").forEach(el => el.onclick = ()=>{
+    binEl.value = el.dataset.id;
+    // A drawer picked here is a fresh choice: reset to a plain count and drop any "adding
+    // to <other bin>" hint left over from the already-stowed scan popup, so the mode always
+    // matches the drawer actually selected.
+    // ...and forget any add-or-replace answer: it was given for a different drawer. If
+    // this one already holds the part, the server asks again (needs_mode).
+    stowMode = "set"; qtyMeaning = null; $("#nameHint").textContent = "";
+    lastBin = el.dataset.id;
+    try{ localStorage.setItem("ck_bin", lastBin); }catch(e){}
+    map.querySelectorAll(".cell").forEach(x => x.classList.remove("sel"));
+    el.classList.add("sel");
+    if(navigator.vibrate) navigator.vibrate(20);
+    // Tapping a drawer in the Stow flow SELECTS it and shows its contents inline. It no
+    // longer auto-opens the receiving-queue sheet — when you are stowing a part you have
+    // already chosen this drawer, and a popup of other unbinned items is in the way. The
+    // Browse button below opens that queue on purpose.
+    showDrawer(el.dataset.id);
+  });
+  $("#mapNote").textContent =
+    `${d.label} — ${d.occupied}/${d.drawers} in use · ${d.small} small, ${d.large} large`;
+}
+
+async function showDrawer(id){
+  const d = await j("/api/drawer?id=" + encodeURIComponent(id));
+  if(!d.found || !d.count){ $("#mapNote").textContent = id + " — empty"; return; }
+  $("#mapNote").innerHTML = `<b style="color:var(--good)">${id}</b> — ` +
+    d.items.map(i => `${i.name} ×${i.qty}`).join(" · ");
+}
+async function loadStats(){
+  const s = await j("/api/stats");
+  $("#stats").textContent = `${s.stowed} stowed · ${s.drawers_used}/${s.drawers_total} drawers`;
+}
+async function loadRecent(){
+  const d = await j("/api/recent");
+  $("#recent").innerHTML = d.events.length ? d.events.map(e =>
+    `<li><b>${e.name}</b><span>${e.bin_id||"—"} · ${e.qty_delta??""}</span></li>`).join("")
+    : '<li><b style="color:var(--muted)">nothing yet</b><span></span></li>';
+}
+
+// ── used some / low-stock minimum, on a scanned part ─────────────────────────
+// Recording use lived only in the project form, so it almost never happened (1 use in
+// 30 days): counts drifted and the learned reorder points had nothing to learn from.
+// "Used" is one tap from the scan. "Warn me at" is the operator's OWN minimum, kept apart
+// from the learned reorder point (the server never overwrites one with the other).
+function partTools(d){
+  const onHand = (d.stock || []).reduce((a, s) => a + (s.qty || 0), 0);
+  const counted = (d.stock || []).length > 0;
+  const from = (d.stock || []).filter(s => s.bin_id && s.qty > 0)
+                 .sort((a, b) => b.qty - a.qty)[0];
+  const row = document.createElement("div");
+  row.className = "modes";
+  row.style.marginTop = "8px";
+  row.innerHTML =
+    (counted && onHand > 0 ? `<button class="ghost ptUse">− Used some · ${Math.round(onHand)} on hand</button>` : "") +
+    `<button class="ghost ptMin">${d.min_keep != null
+        ? `Low-stock warning at ${d.min_keep} or fewer · change`
+        : "Set a low-stock warning"}</button>`;
+  hitEl.appendChild(row);
+  const use = row.querySelector(".ptUse");
+  if(use) use.onclick = async ()=>{
+    const ans = prompt(`How many ${d.name} did you use?` +
+                       (from ? `\n(taken from ${from.bin_id} first)` : ""), "1");
+    if(ans === null) return;
+    const qty = Number(ans);
+    if(!(qty > 0)){ toast("Enter how many you used", true); return; }
+    const r = await j("/api/use", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({item_id: d.item_id, qty, bin: from ? from.bin_id : ""})});
+    if(r && r.ok){
+      toast(`Used ${qty} · ${r.on_hand} left (${r.from})`);
+      await lookup(d.code || lastLookupCode);
+      if(typeof loadMap === "function") loadMap();
+    } else toast((r && r.error) || "could not record the use", true);
+  };
+  row.querySelector(".ptMin").onclick = async ()=>{
+    const ans = prompt(`Warn me when ${d.name} is down to how many?\n(empty = no warning)`,
+                       d.min_keep != null ? String(d.min_keep) : "");
+    if(ans === null) return;
+    const v = ans.trim();
+    if(v !== "" && !(Number(v) >= 0)){ toast("Enter a number, or leave it empty", true); return; }
+    const r = await j("/api/min_keep", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({item_id: d.item_id, min_keep: v === "" ? null : Number(v)})});
+    if(r && r.ok){
+      toast(r.min_keep == null ? "Low-stock warning removed"
+                               : `Will warn at ${r.min_keep} or fewer`);
+      await lookup(d.code || lastLookupCode);
+      if(typeof loadLowStock === "function") loadLowStock();
+    } else toast((r && r.error) || "could not save", true);
+  };
+}
+
+async function lookup(code){
+  if(!code) return;
+  stowExisting = false; stowExistingBin = null; qtyMeaning = null;
+  stowChoice = null; unknownCode = null;
+  if(code !== combineTarget){ combineCode = null; combineTarget = null; }
+  if(code !== lastLookupCode){
+    if(lastLookupCode && !nameTyped){ nameEl.value = ""; $("#nameHint").textContent = ""; }
+    lastLookupCode = code;
+    stowExistingItem = false; nameSeq++; pendingIdent = null;
+    if(shots.some(s => s.id)) setTimeout(refineName, 0);   // photos already taken still count
+  }
+  // A new code is a different part. A "yes, that purchase" or "yes, reserve for TALPEDO"
+  // given for the previous part must not ride along onto this one.
+  clearSugg(); clearProj(); clearRecent();
+  const d = await j("/api/lookup?code="+encodeURIComponent(code));
+  hitEl.className = "card on";
+  // A LOOKUP THAT FAILED IS NOT A NEW PART. Without this branch a 500, a locked database
+  // or a sign-in interstitial all rendered the cheerful "new" pill, and stowing on top of
+  // it minted a duplicate of something already on the shelf.
+  if(!d || d.error){
+    hitEl.innerHTML = `<span class="pill" style="background:var(--bad);color:#2a0508">
+        lookup failed</span>
+      <div style="color:var(--muted);font-size:13px;margin-top:8px">
+        ${esc((d && d.error) || "no answer from the server")} —
+        this is NOT “not seen before”. Check the connection before stowing, or you may
+        create a duplicate.</div>`;
+    return;
+  }
+  // A code no part carries yet: if the operator now picks an existing part from the name
+  // search, this is the barcode to keep on it (combine).
+  if(!d.found) unknownCode = code;
+  if(d.found){
+    if(!nameEl.value || !nameTyped) nameEl.value = d.name;
+    stowExistingItem = true;   // already named; stowing must not silently rename it
+    const binned = (d.stock||[]).filter(s => s.bin_id);
+    if(binned.length){
+      // ALREADY STOWED. Tell the operator exactly where it lives, and give the two choices
+      // that matter at that moment: top up the drawer it is already in, or put this batch
+      // in a different drawer. Silently guessing either is how a count goes wrong.
+      const where = binned.map(s => `${s.bin_id} ×${Math.round(s.qty)}`).join(", ");
+      const addBtns = binned.map(s =>
+        `<button class="ghost mAddBin" data-bin="${s.bin_id}" data-qty="${s.qty}">＋ Add to ${s.bin_id} · has ${Math.round(s.qty)}</button>`).join("");
+      hitEl.innerHTML = `<span class="pill known">already stowed</span>
+        <div style="margin-top:8px"><b>${esc(d.name)}</b></div>
+        <div style="color:var(--muted);font-size:13px;margin-top:4px">${d.ck_qr} · already in ${esc(where)}</div>
+        <div class="modes">${addBtns}
+          <button class="ghost" id="mNewBin">Stow in a new / additional bin</button></div>`;
+      stowChoice = binned.map(s => s.bin_id);
+      hitEl.querySelectorAll(".mAddBin").forEach(b => b.onclick = ()=>{
+        stowChoice = null;
+        binEl.value = b.dataset.bin; binChosenByOperator = true; stowMode = "add";
+        stowExisting = true; stowExistingBin = b.dataset.bin;
+        hitEl.querySelectorAll(".mAddBin,#mNewBin").forEach(x => x.style.borderColor = "var(--rule)");
+        b.style.borderColor = "var(--good)";
+        // That drawer already carries a printed label, so don't spit a second one for the
+        // same drawer. Turn auto-print off for THIS stow only; it resets to your default
+        // after the stow, and picking a new bin below turns it back on.
+        $("#autoPrint").checked = false;
+        askQtyMeaning(b.dataset.bin, b.dataset.qty);
+      });
+      $("#mNewBin").onclick = ()=>{
+        stowChoice = null;
+        binEl.value = ""; binChosenByOperator = false; stowMode = "set";
+        // A fresh drawer needs no answer. If the drawer picked next turns out to hold this
+        // part already, the server says so and the question is asked then -- pre-answering
+        // "set" here is what let a map pick silently replace a count.
+        stowExisting = false; stowExistingBin = null; qtyMeaning = null;
+        hitEl.querySelectorAll(".mAddBin").forEach(x => x.style.borderColor = "var(--rule)");
+        $("#mNewBin").style.borderColor = "var(--good)";
+        // A new drawer DOES need a label — restore the auto-print preference in case an
+        // "add to existing" tap just turned it off.
+        $("#autoPrint").checked = autoPrintPref();
+        $("#nameHint").textContent = "— pick a new drawer below, then set its quantity";
+        const p = document.getElementById("cabTabs"); if(p) p.scrollIntoView({behavior:"smooth", block:"center"});
+      };
+    } else {
+      // Known part, but not in any drawer yet — prefill the name and let them pick a bin.
+      stowMode = "set";
+      hitEl.innerHTML = `<span class="pill known">already in the system</span>
+        <div style="margin-top:8px"><b>${esc(d.name)}</b></div>
+        <div style="color:var(--muted);font-size:13px;margin-top:4px">${d.ck_qr} · not in a drawer yet — pick one below</div>`;
+    }
+    // What it is, without a scan: its part number, its codes (UPC / ASIN / FNSKU /
+    // distributor numbers) and its newest photo.
+    const ids = (d.mpn ? ["MPN " + d.mpn] : []).concat(
+      (d.codes || []).filter(x => x.value !== d.mpn).slice(0, 4)
+        .map(x => `${x.kind.replace(/_pn$/, "").replace("amazon_asin", "ASIN").toUpperCase()} ${x.value}`));
+    if(ids.length || d.photo_url){
+      const n = document.createElement("div");
+      n.style.cssText = "display:flex;gap:10px;align-items:center;margin-top:8px";
+      n.innerHTML = (d.photo_url ? `<img src="${esc(d.photo_url)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:8px;flex:none" onerror="this.remove()">` : "") +
+        `<div style="color:var(--muted);font-size:12.5px;line-height:1.5">${ids.map(esc).join("<br>") || "no codes on file"}</div>`;
+      hitEl.appendChild(n);
+    }
+    partTools(d);
+    if(combineCode){
+      const n = document.createElement("div");
+      n.style.cssText = "color:var(--good);font-size:13px;margin-top:8px";
+      n.textContent = `Combining: barcode ${combineCode.code} will be saved on this part.`;
+      hitEl.appendChild(n);
+    }
+    clearSugg();   // already on a shelf: this IS the answer, nothing to suggest
+  } else if(d.found_in === "history"){
+    // NOT ON A SHELF, BUT YOU BOUGHT IT. Eleven years of purchases are keyed by the
+    // vendor's own barcode and a scan ignored them entirely -- the most useful answer
+    // the system has was never offered. This is what makes a hand-typed code work when
+    // the printed barcode is too damaged to scan.
+    const paid = d.last_paid != null ? `$${Number(d.last_paid).toFixed(2)}` : "price not captured";
+    hitEl.innerHTML = `<span class="pill known">you bought this before</span>
+      <div style="margin-top:8px"><b>${esc(d.suggest_name || "")}</b></div>
+      <div style="color:var(--muted);font-size:13px;margin-top:4px">
+        ${paid} · ${d.last_bought_on || "date unknown"} · ${esc(d.vendor || "")}</div>
+      ${!d.counts_as_bought ? `<div style="color:var(--flesh-soft);font-size:12.5px;
+         margin-top:5px">only ever in a cart — never actually bought</div>` : ""}
+      ${d.url ? `<div class="modes"><a class="ghost" style="text-align:center;
+          text-decoration:none;padding:11px;border-radius:10px;display:block"
+          href="${d.url}" target="_blank" rel="noopener">Open the listing</a></div>` : ""}`;
+    if(!nameEl.value.trim()) nameEl.value = d.suggest_name || "";
+    refineName();   // a purchase title is marketing copy; make it a name
+    // The barcode is ON this purchase line. That beats any token similarity, so offer to
+    // link THIS line rather than letting the fuzzy matcher guess a different one.
+    if(d.line_id){
+      pendingLink = d.line_id;
+      const sb = $("#sugg");
+      sb.style.display = "";
+      sb.innerHTML = `<span class="pill known">will link to this purchase</span>
+        <div class="q" style="margin-top:8px">${esc(d.suggest_name || "")}</div>
+        <div class="s">matched on the barcode itself. Stowing attaches the cost, the date
+          and the reorder link, and teaches this code permanently.</div>
+        <div class="btns"><button class="ghost wide" id="sgNo">Don't link it</button></div>`;
+      $("#sgNo").onclick = ()=> clearSugg();
+    }
+  } else {
+    hitEl.innerHTML = `<span class="pill new">new</span>
+      <div style="color:var(--muted);font-size:13px;margin-top:8px">
+      Not on a shelf and not in your history — trying to identify it…</div>`;
+    // The barcode resolved to nothing. Try the catalogue; if that misses too, fall through
+    // to the photo AUTOMATICALLY — a code nothing recognises leaves the picture as the only
+    // identification left, so don't make the operator go ask for it. If there is no photo
+    // yet, say that a photo will identify it.
+    showRecent(code, "");                          // what you just bought, offered now
+    if(!nameEl.value.trim()){
+      const got = await tryLookup(code);            // step 1: datamatrix / history / UPC
+      if(!got){
+        const shot = shots.find(x => x.id);
+        if(shot){ await tryVision(shot.id); }        // step 2: the photo, no tap needed
+        else { $("#nameHint").textContent = "— take a photo and it will identify the part"; }
+      }
+    }
+    // WHATEVER produced a title -- catalogue, datamatrix, vision, or the operator -- search
+    // HIS OWN PURCHASE HISTORY with it. A barcode catalogue only tells you what a code
+    // means in general, and UPCs get reused between manufacturers; the history says what
+    // HE bought, with the price and the reorder link attached. That is the valuable answer,
+    // so it is asked on every path rather than only when he types.
+    const text = nameEl.value.trim();
+    if(text){ await askSuggest(text); askProject(text); showRecent(code, text); }
+  }
+}
+
+// ── "is it one of these?" — recent Amazon orders, offered after an unknown scan ──
+// An Amazon sticker (X00…) or an unknown UPC resolves to nothing, and the purchase
+// matcher needs a NAME, so nothing was offered at the one moment the part is in hand.
+// The candidates are few and known: bought lately, not cancelled, not yet tied to a part.
+// Delivered first (you are holding it), newest first; re-ranked by name once the
+// catalogue or the photo produces one. Picking one names the part and links the purchase
+// (cost, date, reorder link); "keep my own" leaves everything as typed. Never applied
+// on its own.
+let recentSeq = 0;
+function clearRecent(){ recentSeq++; const b = $("#recentBuy"); if(b) b.style.display = "none"; }
+
+async function showRecent(code, text){
+  const box = $("#recentBuy");
+  if(!box || pendingLink) return;              // a purchase is already chosen
+  const my = ++recentSeq;
+  const d = await j("/api/recent_purchases?limit=8&q=" + encodeURIComponent(text || ""));
+  if(my !== recentSeq || pendingLink || code !== lastLookupCode) return;   // stale answer
+  if(!d || d.error || !d.purchases || !d.purchases.length){ box.style.display = "none"; return; }
+  const rows = d.purchases.map((p, i) => {
+    const paid = p.unit_price != null ? "$" + Number(p.unit_price).toFixed(2) : "";
+    const st = p.status ? esc(p.status) : "status not seen";
+    return `<button class="ghost rbPick" data-i="${i}" style="text-align:left;display:block;
+        width:100%;margin-top:6px;padding:9px 11px;line-height:1.35">
+        <b>${esc(p.description || "")}</b>
+        <div class="s" style="margin-top:3px">${esc(p.order_date || "")} · ${st}${
+          paid ? " · " + paid : ""}${p.match ? " · matches the name" : ""}</div></button>`;
+  }).join("");
+  box.style.display = "";
+  box.innerHTML = `<span class="pill known">is it one of these? · your recent Amazon orders</span>
+    <div class="s" style="margin-top:6px">bought in the last ${d.days} days and not put away yet</div>
+    ${rows}
+    <div class="btns" style="margin-top:8px">
+      <button class="ghost wide" id="rbNo">None of these — keep my own name</button>
+    </div>`;
+  box.querySelectorAll(".rbPick").forEach(b => b.onclick = ()=>{
+    const p = d.purchases[Number(b.dataset.i)];
+    pendingLink = p.line_id;
+    if(!nameTyped) nameEl.value = p.description || "";
+    box.style.display = "none";
+    const sb = $("#sugg");
+    sb.style.display = "";
+    sb.innerHTML = `<span class="pill known">will link to this purchase</span>
+      <div class="q" style="margin-top:8px">${esc(p.description || "")}</div>
+      <div class="s">${esc(p.order_date || "")} · order ${esc(p.order_no || "")} — stowing
+        attaches the cost, date and reorder link, and remembers this barcode</div>
+      <div class="btns"><button class="ghost wide" id="sgNo">Don't link it</button></div>`;
+    $("#sgNo").onclick = ()=>{ clearSugg(); showRecent(code, nameEl.value.trim()); };
+    refineName();      // the purchase title is marketing copy; make it a name
+  });
+  $("#rbNo").onclick = ()=> clearRecent();
+}
+
+codeEl.addEventListener("change", ()=>lookup(codeEl.value.trim()));
+let t; codeEl.addEventListener("input", ()=>{ clearTimeout(t);
+  t=setTimeout(()=>lookup(codeEl.value.trim()), 450); });
+
+// ── "have I bought this before?" ────────────────────────────────────────────
+// The purchase this stow will be linked to, if the operator accepts the suggestion.
+// Null unless they explicitly tapped yes — a suggestion is never applied on its own.
+let pendingLink = null;
+let suggT;
+
+function clearSugg(){ pendingLink = null; $("#sugg").style.display = "none"; }
+
+async function askSuggest(text){
+  // A purchase already chosen (barcode match, "That's it", or a pick from recent orders)
+  // is not re-asked: the async name refresh used to paint the question back over it.
+  if(pendingLink) return;
+  if(!text || text.length < 3){ $("#sugg").style.display = "none"; return; }
+  const d = await j("/api/suggest?limit=1&q=" + encodeURIComponent(text));
+  const box = $("#sugg");
+  if(d.error || !d.suggestions || !d.suggestions.length){ box.style.display = "none"; return; }
+  const sg = d.suggestions[0];
+  const paid = sg.unit_price != null ? "$" + Number(sg.unit_price).toFixed(2)
+                                     : "price not captured";
+  const more = d.count > 1 ? ` · ${d.count - 1} other match${d.count > 2 ? "es" : ""}` : "";
+  box.style.display = "";
+  box.innerHTML = `<span class="pill known">have you bought this before?</span>
+    <div class="q" style="margin-top:8px">${esc(sg.description || "")}</div>
+    <div class="s">${paid} · ${sg.order_date || "date unknown"} · ${esc(sg.vendor || "")}${more}</div>
+    <div class="btns">
+      <button class="ghost" id="sgYes">✓ That's it</button>
+      <button class="ghost" id="sgBrowse">Browse purchases</button>
+      <button class="ghost wide" id="sgNo">Neither — keep what I typed</button>
+    </div>`;
+  $("#sgYes").onclick = ()=>{
+    pendingLink = sg.line_id;
+    if(sg.description && !nameTyped) nameEl.value = sg.description;
+    refineName();      // the purchase title is marketing copy; make it a name
+    box.innerHTML = `<span class="pill known">will link to this purchase</span>
+      <div class="q" style="margin-top:8px">${esc(sg.description || "")}</div>
+      <div class="s">${paid} · ${sg.order_date || ""} — linking also teaches the scanner
+        this barcode</div>`;
+  };
+  // Hand the search over rather than duplicating it: the Purchases tab already searches
+  // the whole pool, and the operator asked for "Browse items" as the second way out.
+  $("#sgBrowse").onclick = ()=>{
+    clearSugg();
+    $("#pq").value = text;
+    showView("pool");
+  };
+  $("#sgNo").onclick = ()=> clearSugg();
+}
+
+// ── "which project is this for?" ────────────────────────────────────────────
+// From the BOMs the chat sessions wrote. Its own card, because WHICH PURCHASE a part came
+// from and WHICH PROJECT it is for are independent decisions -- and the purchase card
+// rewrites itself when accepted. Never applied on its own.
+let pendingProject = null;   // {slug, name, bomQty} once the operator taps yes
+
+function clearProj(){ pendingProject = null; const b = $("#psugg"); if(b) b.style.display = "none"; }
+
+async function askProject(text){
+  const box = $("#psugg");
+  if(!box) return;
+  if(!text || text.length < 3){ clearProj(); return; }
+  const d = await j("/api/suggest_project?q=" + encodeURIComponent(text));
+  if(d.error || !d.suggestions || !d.suggestions.length){ clearProj(); return; }
+  const p = d.suggestions[0];
+  const pbin = (p.bins || [])[0] || null;   // the project's bin on the cart, if tagged
+  box.style.display = "";
+  // The BOM line is shown as the REASON, verbatim. "For TALPEDO because its BOM lists
+  // 'AITRIP TP4056...'" can be checked at a glance; a bare project name cannot.
+  box.innerHTML = `<span class="pill known">looks like it is for a project</span>
+    <div class="q" style="margin-top:8px">${esc(p.name)}</div>
+    <div class="s">because its BOM lists: ${esc(p.because || "")}${
+      p.bom_qty ? ` · needs ${p.bom_qty}` : ""}</div>${
+      pbin ? `<div class="s"><b>goes in ${esc(pbin)}</b>, ${esc(p.name)}'s bin</div>` : ""}
+    <div class="btns">
+      <button class="ghost" id="pjYes">✓ Reserve for ${esc(p.name)}</button>
+      <button class="ghost" id="pjNo">Not for a project</button>
+    </div>`;
+  $("#pjYes").onclick = ()=>{
+    pendingProject = {slug: p.slug, name: p.name, bomQty: p.bom_qty};
+    // Sorting arrivals: the project's bin becomes the drawer, still changeable on the map.
+    if(pbin){
+      binEl.value = pbin; lastBin = pbin;
+      stowMode = "set"; qtyMeaning = null;
+      loadMap(pbin.split("-")[0]); showDrawer(pbin);
+    }
+    box.innerHTML = `<span class="pill known">will reserve for ${esc(p.name)}</span>
+      <div class="s" style="margin-top:6px">after stowing, ${p.bom_qty || 1} will be
+        committed to it, at the price you last actually paid${
+        pbin ? ` · drawer set to ${esc(pbin)}` : ""}</div>`;
+  };
+  $("#pjNo").onclick = ()=> clearProj();
+}
+
+nameEl.addEventListener("input", ()=>{
+  nameTyped = nameEl.value.trim() !== "";   // typed by a person: never overwritten
+  clearTimeout(suggT);
+  pendingLink = null;                       // the text changed; the old match is stale
+  pendingProject = null;
+  suggT = setTimeout(()=>{
+    const t = nameEl.value.trim();
+    askSuggest(t);
+    askProject(t);
+  }, 500);
+});
+
+$("#noCode").onclick = ()=>{ codeEl.value=""; hitEl.className="card"; nameEl.focus(); };
+
+// ── photograph a part ────────────────────────────────────────────────────────
+// Downscaled in-browser: a modern phone shoots 3-4 MB per frame and none of that detail
+// survives being looked at. 1280px long edge keeps every marking readable at a fraction
+// of the upload.
+// Photos live in a strip you can see, add to, and delete from. The previous version
+// showed one image and then hid it, so tapping the button felt like nothing happened —
+// there was no evidence a photo had been taken at all.
+let shots = [];                      // [{id, url, pending}]
+// A photo is a SEARCH SOURCE, not just an attachment. When the barcode is damaged and the
+// code means nothing to any database, the picture is the only identification left -- and
+// it was previously only usable AFTER the part was already stowed and named.
+function wireIdBtn(){
+  const b = $("#idFromPhoto");
+  if(!b || b.dataset.wired) return;
+  b.dataset.wired = "1";
+  b.onclick = async ()=>{
+    const shot = shots.find(x => x.id);
+    if(!shot) return toast("take a photo first", true);
+    b.disabled = true; b.textContent = "🔎 looking…";
+    const d = await j("/api/vision", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({photo_id: shot.id})});
+    b.disabled = false; b.textContent = "🔎 Identify from the photo";
+    if(d && d.ok && d.candidate){
+      // The operator asked for the picture. A model is still a SUGGESTION — a photo of a
+      // black SOT-23-6 fits thousands of parts — so it fills the EDITABLE name field and
+      // shows its confidence, rather than committing anything. No modal to dismiss.
+      nameEl.value = d.candidate;
+      $("#nameHint").textContent = `— image guess ${Math.round((d.confidence||0)*100)}% · edit if wrong`;
+      toast("Filled from the photo — edit if wrong");
+    } else {
+      toast((d && d.note) || "could not identify it from the photo", true);
+    }
+  };
+}
+
+function drawShots(){
+  setTimeout(()=>{ wireIdBtn();
+    const b = $("#idFromPhoto");
+    if(b) b.style.display = shots.some(x => x.id) ? "" : "none"; }, 0);
+  $("#shots").innerHTML = shots.map(s =>
+    `<div class="shot${s.pending?" pending":""}" data-id="${s.id||""}">
+       <img src="${s.url}" alt="">
+       ${s.pending?'<div class="tag">saving…</div>':'<div class="x">×</div>'}
+     </div>`).join("");
+  $("#shots").querySelectorAll(".x").forEach(x => x.onclick = async (e)=>{
+    e.stopPropagation();
+    const id = x.parentElement.dataset.id;
+    const r = await j("/api/photo_delete", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({photo_id:id})});
+    if(r.ok){ shots = shots.filter(s => s.id !== id); drawShots(); toast("Photo removed");
+              refineName(); }   // a removed photo can be what the name was based on
+    else toast(r.error || "could not delete", true);
+  });
+  $("#shots").querySelectorAll(".shot img").forEach(im => im.onclick = ()=> window.open(im.src));
+  $("#shotMsg").textContent = shots.length
+    ? `${shots.length} photo${shots.length>1?"s":""} · tap to enlarge, × to remove`
+    : "";
+}
+
+$("#shotBtn").onclick = ()=> $("#shotInput").click();
+$("#libBtn").onclick  = ()=> $("#libInput").click();
+
+// Decode a barcode from a STILL photo — the no-HTTPS path.
+$("#scanShot").onchange = async (e)=>{
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if(!f) return;
+  if(!window.ZXing) return toast("Decoder missing — type the code instead", true);
+  toast("Reading…");
+  const img = new Image();
+  img.src = URL.createObjectURL(f);
+  try{
+    await img.decode();
+    // Try progressively tighter centre crops: a phone photo of a small barcode is mostly
+    // background, and ZXing locks on far more reliably once the noise is cropped away.
+    const reader = new ZXing.BrowserMultiFormatReader();
+    for(const crop of [1, 0.6, 0.4, 0.25]){
+      const w = Math.round(img.width*crop), h = Math.round(img.height*crop);
+      const cv = document.createElement("canvas");
+      cv.width = Math.min(w, 1600); cv.height = Math.round(cv.width * h / w);
+      cv.getContext("2d").drawImage(img,
+        (img.width-w)/2, (img.height-h)/2, w, h, 0, 0, cv.width, cv.height);
+      try{
+        const res = await reader.decodeFromCanvas(cv);
+        if(res){ onCode(res.getText(), res.getBarcodeFormat()); return; }
+      }catch(err){ /* not found at this crop — try tighter */ }
+    }
+    toast("No barcode found — try filling the frame, or type the text", true);
+    $("#nameHint").textContent = "— no barcode found, try typing the label text";
+    nameEl.focus();
+  } finally { URL.revokeObjectURL(img.src); }
+};
+// Shrink a picked photo to a 1280 px JPEG, as a data URL. Shared by every photo button.
+async function shrinkPhoto(f){
+  const img = new Image();
+  img.src = URL.createObjectURL(f);
+  await img.decode();
+  const max = 1280, sc = Math.min(1, max/Math.max(img.width, img.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(img.width*sc); cv.height = Math.round(img.height*sc);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  URL.revokeObjectURL(img.src);
+  return cv.toDataURL("image/jpeg", 0.82);
+}
+// SEVERAL photos per part: the camera button adds one each tap, the library button takes
+// many at once. Each is uploaded and read in turn.
+async function onShotFiles(e){
+  const files = Array.from((e.target.files) || []);
+  e.target.value = "";
+  for(const f of files) await addShot(f);
+}
+$("#shotInput").onchange = onShotFiles;
+$("#libInput").onchange  = onShotFiles;
+async function addShot(f){
+  if(!f) return;
+  const img = new Image();
+  img.src = URL.createObjectURL(f);
+  await img.decode();
+  const max = 1280, sc = Math.min(1, max/Math.max(img.width, img.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(img.width*sc); cv.height = Math.round(img.height*sc);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  const b64 = cv.toDataURL("image/jpeg", 0.82);
+  URL.revokeObjectURL(img.src);
+
+  // show it IMMEDIATELY, then reconcile — the user must see the photo exist before the
+  // upload finishes, otherwise the button feels broken on a slow link
+  const slot = {id:null, url:b64, pending:true};
+  shots.push(slot); drawShots();
+
+  const r = await j("/api/photo", {method:"POST", headers:{"Content-Type":"application/json"},
+                                   body: JSON.stringify({image_b64: b64})});
+  if(r.ok){
+    slot.id = r.photo_id; slot.pending = false; drawShots();
+    toast(`Photo saved · ${Math.round(r.bytes/1024)} KB`);
+    tryVision(r.photo_id);   // read EVERY photo: its text feeds the name even when one is set
+  } else {
+    shots = shots.filter(s => s !== slot); drawShots();
+    toast("Photo failed: " + (r.error||"?"), true);
+  }
+};
+
+// ── identify chain: barcode → UPC lookup → image → you confirm ───────────────
+// Every step is skippable and everything it produces is a SUGGESTION. The barcode is
+// recorded either way, so a failed lookup costs nothing but a typed name.
+function confirmBox(title, sub, onYes){
+  const box = $("#confirm");
+  box.innerHTML = `<div class="q">${title}</div><div class="s">${sub||""}</div>
+    <div class="btns"><button class="ghost" id="cNo">✕ No</button>
+    <button id="cYes">✓ Use this</button></div>`;
+  box.style.display = "block";
+  $("#cYes").onclick = ()=>{ box.style.display="none"; onYes(); };
+  $("#cNo").onclick  = ()=>{ box.style.display="none"; nameEl.focus(); };
+}
+
+async function tryLookup(code){
+  const d = await j("/api/identify?code=" + encodeURIComponent(code));
+  if(d && d.found && d.title){
+    // Auto-populate rather than interrupt: the name field is editable, so a suggestion
+    // belongs IN it, not behind a modal the operator has to dismiss mid-scan. Only fills
+    // an empty field, so it never clobbers a name already chosen.
+    if(!nameEl.value.trim()){ nameEl.value = d.title; if(d.qty) qtyEl.value = d.qty; }
+    $("#nameHint").textContent = "— filled from " + (d.source || "a lookup") + ", edit if wrong";
+    refineName();
+    return true;
+  }
+  $("#nameHint").textContent = d && d.note ? "— " + d.note : "— not in any catalogue, name it yourself";
+  return false;
+}
+
+// ONE NAME FROM EVERYTHING KNOWN SO FAR. Each source used to fill the box on its own --
+// the photo guess ("Adafruit breakout board") or the purchase title (a paragraph of
+// marketing) -- whichever arrived first. After any new evidence (a photo read, a photo
+// removed, a purchase matched, a barcode found) this asks for one specific name from all
+// of it together. It only replaces text the MACHINE put there: typed text is theirs.
+let nameTyped = false, nameSeq = 0;
+// Identifiers from the last naming answer -- saved with the stow so the part can be FOUND
+// later (by search, or by another session asking "do we have one?").
+let pendingIdent = null;
+async function refineName(){
+  if(nameTyped || stowExistingItem) return;
+  const ids = shots.filter(s => s.id).map(s => s.id);
+  const code = codeEl.value.trim();
+  if(!ids.length && !pendingLink && !code) return;
+  const seq = ++nameSeq;
+  $("#nameHint").textContent = "— ✨ working out a clear name…";
+  const r = await j("/api/name", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({code, photo_ids: ids, line_id: pendingLink ? Number(pendingLink) : null,
+                          name: nameEl.value.trim()})});
+  if(seq !== nameSeq || nameTyped) return;     // newer evidence arrived, or they began typing
+  if(r && r.ok){
+    if(!r.same_as_current) nameEl.value = r.name;
+    pendingIdent = r.ident || null;
+    const id = r.ident || {};
+    const tags = [id.mpn, id.category].filter(Boolean).join(" · ");
+    $("#nameHint").textContent = "— ✨ " + (r.why || "from the photo, barcode and purchase") +
+      (tags ? " · " + tags : "") + " · edit if wrong";
+  } else if(r && r.refused){
+    $("#nameHint").textContent = "— kept the name: a suggestion cited " + r.unsupported.join(", ") + ", which is in no evidence";
+  } else {
+    $("#nameHint").textContent = "— " + ((r && r.note) || "no better name");
+  }
+}
+
+async function tryVision(photoId){
+  $("#nameHint").textContent = "— looking at the photo…";
+  // A dropped connection during the ~12 s read used to end the chain silently: the
+  // photo WAS read, the phone never heard, and the part was saved "Unidentified". Now
+  // the failure is said out loud, and the server names the part itself once it is saved.
+  let d;
+  try{
+    d = await j("/api/vision", {method:"POST", headers:{"Content-Type":"application/json"},
+                                body: JSON.stringify({photo_id: photoId})});
+  }catch(err){
+    $("#nameHint").textContent = "— lost the connection reading the photo · save anyway: it gets named from the photo";
+    return false;
+  }
+  if(d && d.ok && d.candidate){
+    // Auto-fill the editable name field; show the model's confidence so a shaky guess is
+    // obvious and easy to correct. No modal.
+    if(!nameEl.value.trim() && !nameTyped) nameEl.value = d.candidate;
+    $("#nameHint").textContent = `— image guess ${Math.round((d.confidence||0)*100)}%${d.reasoning? " · "+d.reasoning : ""} · edit if wrong`;
+    refineName();
+    return true;
+  }
+  $("#nameHint").textContent = "— " + ((d && d.note) || "no image match, name it yourself");
+  return false;
+}
+
+let stowInFlight = false;
+$("#save").onclick = async ()=>{
+  // A double tap used to send two stows; in "add" mode that silently doubles the count
+  // and writes two check-in events. The button is the only thing between a fat finger and
+  // a wrong quantity.
+  if(stowInFlight) return;
+  stowInFlight = true;
+  const saveBtn = $("#save");
+  saveBtn.disabled = true;
+  try{
+  const payload = { code: codeEl.value.trim(), name: nameEl.value.trim(),
+                    bin: binEl.value, qty: qtyEl.value, code_kind: codeKind };
+  // Only an answer the operator actually gave. The server refuses (needs_mode) when the
+  // drawer already holds this part and no answer came with the stow.
+  if(qtyMeaning) payload.mode = qtyMeaning;
+  if(pendingIdent) payload.ident = pendingIdent;
+  if(!payload.code && !payload.name) return toast("Scan something or name it", true);
+  // FAIL CLOSED ON AN AMBIGUOUS COUNT. If this part is already in the drawer being stowed
+  // into and nobody said whether the number adds or replaces, do not guess -- the two
+  // answers differ by the entire existing quantity.
+  if(stowExisting && payload.bin === stowExistingBin && qtyMeaning === null){
+    toast("Say whether your number ADDS to what is there or REPLACES it", true);
+    stowInFlight = false; saveBtn.disabled = false;
+    return;
+  }
+  // FAIL CLOSED ON A STRAY DRAWER. This part already lives somewhere, and the picker may
+  // have advanced to an empty drawer on its own after the last stow. Do not let that
+  // drawer take it without the operator saying "add to" or "new bin".
+  if(stowChoice && !stowChoice.includes(payload.bin)){
+    return toast(`Already in ${stowChoice.join(", ")} — tap “＋ Add to …” or “Stow in a new / additional bin”`, true);
+  }
+  if(combineCode){ payload.alias = combineCode.code; payload.alias_kind = combineCode.kind; }
+  payload.guard_shared = true;
+  if(shareBin && shareBin === payload.bin) payload.share = true;
+  const r = await j("/api/stow", {method:"POST", headers:{"Content-Type":"application/json"},
+                                  body: JSON.stringify(payload)});
+  if(r && r.needs_share){
+    // Nothing was written. A different part is already in this drawer: sharing is fine,
+    // but only on purpose.
+    const what = (r.others || []).map(o => `${o.name} ×${Math.round(o.qty)}`).join(", ");
+    if(confirm(`${r.bin} already holds ${what}.\n\nPut this part in the same drawer too?`)){
+      shareBin = r.bin;
+      stowInFlight = false;
+      return await $("#save").onclick();
+    }
+    return toast("Not saved — pick a different drawer", true);
+  }
+  if(r && r.needs_mode){
+    // Nothing was written. Ask, then the operator taps Save again.
+    askQtyMeaning(r.bin, r.current_qty);
+    return toast(`${r.bin} already has ${Math.round(r.current_qty)} — add or recount?`, true);
+  }
+  if(!r.ok) return toast(r.error||"failed", true);
+  // bind any photo taken for this item, so the identify pass knows what it is looking at
+  // bind EVERY photo taken for this item, not just the last one
+  if(r.item_id && shots.length){
+    await Promise.all(shots.filter(s => s.id).map(s =>
+      j("/api/photo", {method:"POST", headers:{"Content-Type":"application/json"},
+                       body: JSON.stringify({photo_id: s.id, item_id: r.item_id})})));
+  }
+  if(r.needs_naming){
+    toast("Stowed, but it still needs a name — find it under Parts", true);
+  }
+  // An accepted suggestion becomes a real link now that the item exists. This also
+  // writes the barcode alias, so the next scan of this code resolves straight here.
+  if(r.item_id && pendingLink){
+    const lk = await j("/api/link_purchase", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({line_id: Number(pendingLink), item_id: r.item_id})});
+    if(lk.ok){
+      toast(lk.learned_barcode ? "Linked · this barcode now resolves to it"
+                               : "Linked to that purchase");
+    } else toast("Stowed, but the purchase link failed: " + (lk.error || "?"), true);
+  }
+  // Reserve for the project only now that the stock EXISTS -- /api/assign refuses to
+  // commit a part whose quantity is unknown, and it refuses more than is free. Reserves
+  // what the BOM says the project needs, capped at what was just stowed, and says so.
+  if(r.item_id && pendingProject){
+    // Cap at what ARRIVED in this stow (r.delta), not the drawer's new total (r.qty) --
+    // adding 2 to a drawer of 50 must not reserve 50. A recount has no "arrived", so it
+    // falls back to what the drawer now holds.
+    const got = (qtyMeaning === "add" || r.new) && Number(r.delta) > 0 ? Number(r.delta) : Number(r.qty);
+    const want = Math.max(1, Math.min(Number(pendingProject.bomQty) || 1, got || 1));
+    const as = await j("/api/assign", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({item_id: r.item_id, project: pendingProject.slug,
+                            qty: want, state: "reserved"})});
+    if(as.ok){
+      toast(`Reserved ${want} for ${pendingProject.name}` +
+            (as.value != null ? ` · $${as.value}` : " · no known price yet"));
+    } else toast(`Stowed, but reserving for ${pendingProject.name} failed: ` +
+                 (as.error || "?"), true);
+  }
+  clearProj();
+  clearSugg();
+  shots = []; drawShots(); $("#shotInput").value = "";
+  $("#confirm").style.display = "none"; $("#nameHint").textContent = "";
+
+  // Auto-print fires HERE, not at order time: this is the first moment the drawer, the
+  // contents and the physical part all exist together. Printing when something is merely
+  // ordered means labelling drawers for parts that may never arrive.
+  // ...and only for a drawer that has no tag yet. A drawer that already held something,
+  // or ever had a label printed, has one -- a second copy is waste (operator, 2026-12-23).
+  // The Print label button still prints on demand.
+  let tagNote = "";
+  if($("#autoPrint").checked && r.bin && !r.drawer_labelled){
+    const p = await j("/api/print", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({bin: r.bin})});
+    if(!p.ok) toast("Stowed, but the label failed: " + (p.error||"?"), true);
+  } else if($("#autoPrint").checked && r.bin && r.drawer_labelled){
+    tagNote = " · has a tag, none printed";
+  }
+  toast(`✓ ${r.new?"Added":"Updated"} · ${r.bin||"unbinned"}${tagNote}` +
+        (r.alias_note ? ` · ${r.alias_note}` : ""));
+  // Refresh the wall right now rather than waiting for the next poll. Stowing is the one
+  // moment the operator is certain something changed; making them wait for a tick to
+  // confirm it is what makes the app feel like it did not register the scan.
+  if(typeof wallCab !== "undefined" && wallCab){ wallMap(wallCab); }
+  if(typeof refreshQueueCount === "function"){ refreshQueueCount(); }
+  // Do NOT leave the picker on the drawer just filled -- that is the one place the
+  // next part almost certainly does not belong, and a sticky default is how a second
+  // part lands on top of the first. Advance to the next EMPTY drawer in the same
+  // cabinet; still fully overridable, a starting point rather than a decision.
+  const advancedTo = r.bin ? nextFreeBin(r.bin) : null;
+  lastBin = advancedTo || r.bin || lastBin;
+  try{ localStorage.setItem("ck_bin", lastBin); }catch(e){}
+  if(binEl) binEl.value = lastBin;
+  // Clear the PART fields so the next scan starts clean, and replace the scan card with a
+  // loud confirmation that says WHERE THE PICKER NOW POINTS. It used to promise "C1-05
+  // stays selected" while the picker had already moved to C1-06 -- the card and the
+  // picker disagreeing is worse than either behaviour.
+  resetPartFields();
+  hitEl.className = "card on";
+  hitEl.innerHTML = `<span class="pill" style="background:var(--good);color:#04240f">✓ stowed</span>
+    <div style="margin-top:8px"><b>${esc(r.name||"")}</b> → ${r.bin || "no drawer"}</div>` +
+    (!r.bin ? "" : advancedTo
+      ? `<div style="color:var(--muted);font-size:13px;margin-top:4px">Next part goes to <b>${advancedTo}</b>, the next empty drawer. Another part for ${r.bin}? Tap it on the map.</div>`
+      : `<div style="color:var(--muted);font-size:13px;margin-top:4px">No empty drawer left on the wall — ${r.bin} stays selected.</div>`);
+  if(r.bin && typeof showDrawer === "function"){ showDrawer(r.bin); }
+  loadStats(); loadRecent(); loadBins();
+  codeEl.focus();
+  } finally {
+    // finally, not a tail assignment: the handler has several early returns (bad payload,
+    // server error) and every one of them must release the button, or one failed stow
+    // locks the operator out of stowing anything else.
+    stowInFlight = false;
+    saveBtn.disabled = false;
+    binChosenByOperator = false;   // the stow is done; a refresh may move the drawer again
+  }
+};
+
+// Everything about the CURRENT part goes; the drawer choice is handled by the caller.
+// Shared by a finished stow and the Clear button so the two can never drift apart.
+function resetPartFields(){
+  clearProj(); clearSugg(); clearRecent();
+  shots = []; drawShots(); $("#shotInput").value = "";
+  $("#confirm").style.display = "none"; $("#nameHint").textContent = "";
+  $("#matches").innerHTML = "";
+  codeEl.value=""; nameEl.value=""; qtyEl.value="1"; stowMode="set"; codeKind="upc";
+  qtyMeaning = null; stowExisting = false; stowExistingBin = null;
+  nameTyped = false; stowExistingItem = false; nameSeq++; lastLookupCode = ""; pendingIdent = null;
+  unknownCode = null; combineCode = null; combineTarget = null; stowChoice = null; shareBin = null;
+  // Restore the auto-print preference for the next part — an "add to existing bin" stow
+  // may have turned it off for that one, and the next scan should start from your default.
+  $("#autoPrint").checked = autoPrintPref();
+}
+
+// A part picked from "Browse items waiting to be stowed": fill the form exactly as a scan
+// of it would, keep the drawer that is selected, and pre-fill the quantity the queue
+// knows. Nothing is saved until the green button -- the count can be checked first.
+async function stowFromQueue(code, qty){
+  $("#drawerbox").classList.remove("on");
+  const bin = binEl.value;
+  resetPartFields();
+  if(bin) binEl.value = bin;
+  codeEl.value = code;
+  await lookup(code);
+  if(Number(qty) > 0) qtyEl.value = String(Math.round(Number(qty)));
+  $("#nameHint").textContent = "— from the queue · check the count, then tap the green button";
+  saveLabel();
+  hitEl.scrollIntoView({behavior: "smooth", block: "center"});
+}
+
+// CLEAR: drop the scan, photos, name and quantity without saving anything. The drawer
+// stays where the next part should go: this drawer if nothing is in it yet, otherwise the
+// next empty one (operator, 2026-12-23).
+$("#clearBtn").onclick = ()=>{
+  resetPartFields();
+  hitEl.className = "card"; hitEl.innerHTML = "";
+  const cur = binEl.value || lastBin;
+  const meta = binMeta.find(b => b.id === cur);
+  const to = (cur && meta && meta.used) ? (nextFreeBin(cur) || cur) : cur;
+  if(to){
+    binEl.value = to; lastBin = to;
+    try{ localStorage.setItem("ck_bin", to); }catch(e){}
+    loadMap(to.split("-")[0]);
+    if(typeof showDrawer === "function") showDrawer(to);
+  }
+  binChosenByOperator = false;
+  toast(to ? `Cleared · next part goes to ${to}` : "Cleared");
+  codeEl.focus();
+};
+
+// The green button says EXACTLY what tapping it will do, so there is never a question of
+// whether a change was saved: nothing is, until this is tapped.
+function saveLabel(){
+  const b = $("#save");
+  if(!b || stowInFlight) return;
+  const bin = binEl.value, q = qtyEl.value || "0";
+  let t;
+  if(stowChoice && !stowChoice.includes(bin)) t = "Choose: add to its drawer, or a new bin";
+  else if(stowExisting && bin === stowExistingBin)
+    t = qtyMeaning === "add" ? `✓ Add ${q} to ${bin}`
+      : qtyMeaning === "set" ? `✓ Save count: ${bin} = ${q}`
+      : "Choose Add or Recount first";
+  else t = bin ? `✓ Stow ${q} in ${bin}` : `✓ Save ${q} (no drawer)`;
+  if(b.textContent !== t) b.textContent = t;
+}
+qtyEl.addEventListener("input", saveLabel);
+binEl.addEventListener("change", saveLabel);
+setInterval(saveLabel, 300);
+
+// ── text fallback ────────────────────────────────────────────────────────────
+// A distributor label nearly always prints a human description above the barcode. If the
+// code won't decode or isn't known, that text is the next best identifier — so typing in
+// the name field searches inventory live rather than dead-ending on a failed scan.
+let st;
+nameEl.addEventListener("input", ()=>{
+  clearTimeout(st);
+  st = setTimeout(async ()=>{
+    const q = nameEl.value.trim();
+    const box = $("#matches");
+    if(q.length < 2){ box.innerHTML=""; return; }
+    const d = await j("/api/search?q="+encodeURIComponent(q));
+    box.innerHTML = d.results.map(r =>
+      `<li data-id="${r.ck_qr}" style="cursor:pointer">
+         <b>${r.name}</b><span>${r.where_ || "not stowed"}</span></li>`).join("");
+    box.querySelectorAll("li").forEach(li => li.onclick = ()=>{
+      // COMBINE: the code in the box matched nothing, and the operator just said "it is
+      // this part". Keep that barcode to save on the part, instead of replacing it with
+      // the part's id and losing it -- which left the same barcode reading "new" forever.
+      const scanned = codeEl.value.trim();
+      combineCode = (scanned && scanned === unknownCode) ? {code: scanned, kind: codeKind} : null;
+      combineTarget = li.dataset.id;
+      codeEl.value = li.dataset.id; lookup(li.dataset.id); box.innerHTML="";
+    });
+  }, 350);
+});
+
+// Print the label for whatever drawer is selected. Deliberately a button and not a
+// side-effect of stowing: re-stowing, fixing a typo or correcting a quantity would each
+// spit a label, and a roll of near-duplicates is worse than none.
+$("#printBtn").onclick = async ()=>{
+  const bin = binEl.value;
+  if(!bin) return toast("Pick a drawer first", true);
+  toast("Printing " + bin + "…");
+  const r = await j("/api/print", {method:"POST", headers:{"Content-Type":"application/json"},
+                                   body: JSON.stringify({bin})});
+  toast(r.ok ? `Sent ${bin} · ${r.bytes}B — check it came out` : (r.error || "print failed"),
+        !r.ok);
+};
+
+// ── camera ───────────────────────────────────────────────────────────────────
+// iOS Safari has NO BarcodeDetector, so the native path alone never worked on the phone.
+// ZXing (vendored, no CDN) is the decoder there; native is used where it exists because
+// it is faster and hardware-accelerated.
+let stream=null, detector=null, scanning=false, zx=null, dryFrames=0;
+const FORMATS = ["qr_code","data_matrix","ean_13","upc_a","code_128","code_39","ean_8","upc_e"];
+
+$("#bScan").onclick = ()=>{
+  // Borrow the Stow tab's camera: switch there, arm find-mode, and start it. Coming back
+  // is automatic — onCode() returns to Parts with the answer.
+  scanMode = "find";
+  showView("stow");
+  $("#camBtn").click();
+  toast("Scan a part or a drawer label to find it");
+};
+
+$("#camBtn").onclick = async ()=>{
+  const v=$("#video");
+  if(stream || zx){ stopCam(); return; }
+  // No HTTPS? Fall back to the NATIVE camera picker and decode the still.
+  // getUserMedia is what requires a secure context; input[capture] does not. ZXing decodes
+  // a photo exactly as well as a video frame, so a cert buys speed, not capability.
+  if(!window.isSecureContext){
+    $("#scanShot").click();
+    return;
+  }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:"environment"}, width:{ideal:1280}, height:{ideal:960}}});
+  }catch(e){ return toast("Camera refused: "+e.name+" — type the label text instead", true); }
+  v.srcObject=stream; v.className="on"; await v.play();
+  $("#camBtn").textContent="■ Stop";
+  dryFrames = 0;
+
+  if("BarcodeDetector" in window){
+    detector = new BarcodeDetector({formats:FORMATS});
+    scanning = true; loop();
+  } else if(window.ZXing){
+    try{
+      zx = new ZXing.BrowserMultiFormatReader();
+      zx.decodeFromStream(stream, v, (res, err)=>{ if(res) onCode(res.getText(), res.getBarcodeFormat()); });
+      toast("Scanning (ZXing)");
+    }catch(e){ stopCam(); toast("Decoder failed to start: "+e.message, true); }
+  } else {
+    stopCam(); toast("Decoder missing — type the label text instead", true);
+  }
+};
+
+function stopCam(){
+  scanning=false;
+  if(zx){ try{ zx.reset(); }catch(e){} zx=null; }
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+  $("#video").className=""; $("#camBtn").textContent="📷 Camera";
+}
+
+// Where a decoded code goes. "stow" is the default; the Parts tab flips it to "find" so
+// the same camera and the same decoder serve both, and a fix to either serves both too.
+let scanMode = "stow";
+
+// A drawer's own label, scanned in the app: <app address>/b/C3-27, or CKB:C3-27 when no
+// app address is set. Either opens that drawer rather than being taken for a part barcode.
+function drawerRef(text){
+  const m = /^CKB:([A-Za-z0-9_-]{1,24})$/i.exec(text) || /\/b\/([A-Za-z0-9_-]{1,24})\/?$/.exec(text);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function onCode(text, fmt){
+  if(!text) return;
+  if(navigator.vibrate) navigator.vibrate(35);
+  const dref = drawerRef(text);
+  if(dref){
+    stopCam();
+    // Mid-stow (a part is already on the form): the drawer label CHOOSES the drawer for it.
+    // Otherwise it opens the drawer to show what is in it.
+    if(scanMode === "stow" && (codeEl.value || nameEl.value)
+       && [...binEl.options].some(o => o.value === dref)){
+      binEl.value = dref; lastBin = dref; binChosenByOperator = true;
+      binEl.dispatchEvent(new Event("change"));
+      toast(`Drawer ${dref} chosen`);
+      return;
+    }
+    scanMode = "stow"; openBinRef(dref); return;
+  }
+  if(scanMode === "find"){
+    stopCam();
+    scanMode = "stow";
+    findByCode(text);
+    return;
+  }
+  if(codeEl.value === text) return;
+  codeKind = String(fmt).toLowerCase().includes("data_matrix") ? "datamatrix_mpn" : "upc";
+  codeEl.value = text;
+  lookup(text);
+}
+
+// Locate a part by whatever was scanned: its CK QR, a vendor barcode, or an MPN.
+async function findByCode(code){
+  $("#bq").value = code;
+  const d = await j("/api/lookup?code=" + encodeURIComponent(code));
+  if(d && d.found){
+    const where = (d.stock || []).filter(x => x.bin_id)
+                    .map(x => `${x.bin_id} ×${Math.round(x.qty)}`).join(", ");
+    toast(where ? `${d.name} — ${where}` : `${d.name} — not in a drawer`);
+    loadItems(d.name || code);     // show the row so the drawer and photo are on screen
+    return;
+  }
+  // Not on a shelf. Say which of the two "no" answers this is, because "I have never
+  // seen this" and "you bought it but never stowed it" need different next steps.
+  if(d && d.found_in === "history"){
+    toast(`Not stowed — but you bought it: ${d.suggest_name || ""}`.trim(), true);
+    loadItems(d.suggest_name || code);
+    return;
+  }
+  toast("Nothing matches that code — not on a shelf and not in your purchases", true);
+  loadItems(code);
+}
+
+async function loop(){
+  if(!scanning) return;
+  try{
+    const codes = await detector.detect($("#video"));
+    if(codes.length){ dryFrames = 0; onCode(codes[0].rawValue, codes[0].format); }
+    else if(++dryFrames === 90){        // ~20s of nothing
+      $("#nameHint").textContent = "— no barcode found, try typing the label text";
+      nameEl.focus();
+    }
+  }catch(e){}
+  setTimeout(loop, 220);
+}
+
+// ── browse & edit ────────────────────────────────────────────────────────────
+// The other half of the app: everything already on the shelf, correctable in place.
+// Adding was never the hard part — living with a typo you cannot fix is.
+let allBins = [];
+let curView = "stow";
+function showView(which){
+  curView = which;
+  $("#stow").style.display   = which === "stow" ? "" : "none";
+  $("#browse").style.display = which === "browse" ? "" : "none";
+  $("#pool").style.display   = which === "pool" ? "" : "none";
+  $("#wall").style.display   = which === "wall" ? "" : "none";
+  $("#settings").style.display = which === "settings" ? "" : "none";
+  $("#tabSet").classList.toggle("on", which === "settings");
+  $("#tabStow").classList.toggle("on", which === "stow");
+  $("#tabBrowse").classList.toggle("on", which === "browse");
+  $("#tabPool").classList.toggle("on", which === "pool");
+  $("#tabWall").classList.toggle("on", which === "wall");
+  if(which === "browse"){ loadItems($("#bq").value.trim()); loadNameProposals(); loadAttention(); loadValue(); loadCategories(); loadLowStock(); }
+  if(which === "pool")   loadPool($("#pq").value.trim());
+  if(which === "wall")   loadWall();
+  if(which === "settings") loadSettings();
+}
+$("#tabStow").onclick   = ()=> showView("stow");
+$("#tabBrowse").onclick = ()=> showView("browse");
+$("#tabPool").onclick   = ()=> showView("pool");
+$("#tabWall").onclick   = ()=> showView("wall");
+$("#tabSet").onclick    = ()=> showView("settings");
+
+// ── settings: everything that differs from one workshop to the next ─────────────
+// Secrets are write-only: the server says whether a key is set, never what it is, so the
+// box is blank with a placeholder. Leaving a secret box blank keeps the saved key.
+function setMsg(el, ok, text){
+  el.className = "hint " + (ok ? "ok-msg" : "bad-msg"); el.textContent = text;
+}
+const TESTS = {"Label printer": "printer", "Photo identification": "vision",
+               "Help and requests": "relay"};
+async function loadSettings(){
+  const d = await j("/api/settings");
+  const box = $("#setGroups");
+  if(!d || !d.ok){ box.innerHTML = `<div class="card bad-msg">${esc((d&&d.error)||"could not load settings")}</div>`; return; }
+  const groups = {};
+  d.settings.forEach(s => (groups[s.group] = groups[s.group] || []).push(s));
+  box.innerHTML = Object.entries(groups).map(([g, rows]) => `
+    <div class="card set-card" data-group="${esc(g)}">
+      <h3>${esc(g)}</h3>
+      ${rows.map(s => `<div class="set-row">
+        <label for="set_${s.key}">${esc(s.label)}
+          ${s.locked ? '<span class="src">· set by the server</span>' : ""}</label>
+        ${s.kind === "choice"
+          ? `<select id="set_${s.key}" data-key="${s.key}" ${s.locked ? "disabled" : ""}>${
+               s.options.map(o => `<option value="${esc(o.value)}" ${o.value === s.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
+          : s.kind === "secret"
+          ? `<input id="set_${s.key}" data-key="${s.key}" type="password" autocomplete="off"
+               ${s.locked ? "disabled" : ""}
+               placeholder="${s.set ? "saved (" + esc(s.hint || "set") + ") — type to replace" : "not set"}">
+             ${s.set && !s.locked ? `<button class="ghost set-clear" data-key="${s.key}">Remove this key</button>` : ""}`
+          : `<input id="set_${s.key}" data-key="${s.key}" ${s.kind === "int" ? 'type="number" inputmode="numeric"' : ""}
+               ${s.locked ? "disabled" : ""} value="${esc(s.value == null ? "" : String(s.value))}">`}
+        <div class="hint">${esc(s.help)}</div></div>`).join("")}
+      <div class="set-btns">
+        <button class="ghost set-save">Save</button>
+        ${TESTS[g] ? `<button class="ghost set-test" data-what="${TESTS[g]}">Test</button>` : ""}
+      </div>
+      <div class="hint set-out"></div>
+    </div>`).join("");
+  box.querySelectorAll(".set-card").forEach(card => {
+    const out = card.querySelector(".set-out");
+    card.querySelector(".set-save").onclick = async ()=>{
+      const values = {};
+      card.querySelectorAll("input[data-key],select[data-key]").forEach(i => { if(!i.disabled) values[i.dataset.key] = i.value; });
+      const r = await j("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
+                                         body: JSON.stringify({values})});
+      if(r && r.ok){ setMsg(out, true, r.changed.length ? "Saved." : "Nothing changed."); if(r.changed.length) setTimeout(loadSettings, 700); }
+      else setMsg(out, false, (r && r.error) || "not saved");
+    };
+    const t = card.querySelector(".set-test");
+    if(t) t.onclick = async ()=>{
+      setMsg(out, true, "Testing…");
+      const r = await j("/api/settings_test", {method:"POST", headers:{"Content-Type":"application/json"},
+                                              body: JSON.stringify({what: t.dataset.what})});
+      setMsg(out, r && r.ok, (r && (r.ok ? r.note : r.error)) || "no answer");
+    };
+    card.querySelectorAll(".set-clear").forEach(b => b.onclick = async ()=>{
+      if(!confirm("Remove this key? Features that use it stop working until you add one.")) return;
+      const r = await j("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"},
+                                         body: JSON.stringify({clear:[b.dataset.key]})});
+      if(r && r.ok) loadSettings(); else setMsg(out, false, (r && r.error) || "not removed");
+    });
+  });
+  loadCabinets();
+}
+
+async function loadCabinets(){
+  const [b, m] = await Promise.all([j("/api/bins"), j("/api/models")]);
+  const cabs = (b && b.cabinets) || [];
+  const n = {};
+  ((b && b.drawers) || []).forEach(d => n[d.parent_bin_id] = (n[d.parent_bin_id] || 0) + 1);
+  $("#cabList").innerHTML = cabs.length
+    ? "You have: " + cabs.map(c => `<b>${esc(c.id)}</b> ${esc(c.label || "")} (${n[c.id] || 0})`).join(" · ")
+    : "No cabinets yet. Add the first one below.";
+  $("#cabModel").innerHTML = ((m && m.models) || []).map(x =>
+      `<option value="${esc(x.model)}">${esc(x.name)}</option>`).join("")
+    + `<option value="_ai">Another cabinet: from a photo or product link</option>`
+    + `<option value="_count">Just a number of identical drawers</option>`;
+  $("#cabModel").onchange = ()=>{
+    $("#cabCountRow").style.display = $("#cabModel").value === "_count" ? "" : "none";
+    $("#cabAiRow").style.display = $("#cabModel").value === "_ai" ? "" : "none";
+  };
+  $("#cabModel").onchange();
+}
+// Shrink a phone photo before it goes anywhere: a 12 MP JPEG is slow to send and no
+// easier to count drawers in than a 1600 px one.
+function shrinkImage(file, max){
+  return new Promise((res, rej)=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      res(cv.toDataURL("image/jpeg", 0.85).split(",")[1]);
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = ()=> rej(new Error("not an image"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function cabBody(extra){
+  const m = $("#cabModel").value;
+  return Object.assign({id: $("#cabId").value.trim(), label: $("#cabLabel").value.trim(),
+    model: (m === "_ai" || m === "_count") ? "" : m,
+    drawers: m === "_count" ? $("#cabCount").value : "",
+    layout_text: m === "_ai" ? $("#cabLayout").value : ""}, extra || {});
+}
+// A rough picture of the rows as typed, so a miscount is visible before anything is made.
+function drawLayoutPreview(){
+  const lines = $("#cabLayout").value.split("\n").map(l => l.split("#")[0].trim().toLowerCase()).filter(Boolean);
+  let span = 2; const rows = [];
+  lines.forEach(l => {
+    const m = /^large\s*=\s*(\d)/.exec(l); if(m){ span = +m[1]; return; }
+    const [runs, h] = l.split("@");
+    const cells = [];
+    runs.split(",").forEach(p => { const q = /(\d+)\s*(small|large|s|l)/.exec(p.trim());
+      if(q) for(let i = 0; i < +q[1]; i++) cells.push(q[2][0]); });
+    rows.push({cells, h: parseFloat(h) || 1});
+  });
+  const cols = Math.max(1, ...rows.map(r => r.cells.reduce((a, c) => a + (c === "l" ? span : 1), 0)));
+  let n = 0;
+  $("#cabPreview").innerHTML = rows.map(r => `<div class="lay-prev" style="grid-template-columns:repeat(${cols},1fr)">` +
+    r.cells.map(c => `<div style="grid-column:span ${c === "l" ? span : 1};min-height:${Math.round(14 * r.h)}px">${++n}</div>`).join("") +
+    `</div>`).join("") + (n ? `<div class="hint">${n} drawers</div>` : "");
+}
+$("#cabLayout").oninput = drawLayoutPreview;
+$("#cabRead").onclick = async ()=>{
+  const f = $("#cabPhoto").files[0], url = $("#cabUrl").value.trim();
+  if(!f && !url){ setMsg($("#cabMsg"), false, "Add a photo or a product link first."); return; }
+  setMsg($("#cabMsg"), true, "Reading the cabinet… (can take half a minute)");
+  let images = [];
+  try { if(f) images = [await shrinkImage(f, 1600)]; }
+  catch(e){ setMsg($("#cabMsg"), false, "That file is not a picture."); return; }
+  const r = await j("/api/cabinet_layout", {method:"POST", headers:{"Content-Type":"application/json"},
+                                            body: JSON.stringify({images_b64: images, url})});
+  if(!r || !r.ok){ setMsg($("#cabMsg"), false, (r && r.error) || "could not read it"); return; }
+  $("#cabLayout").value = r.layout_text;
+  if(!$("#cabLabel").value && r.name) $("#cabLabel").value = r.name;
+  drawLayoutPreview();
+  setMsg($("#cabMsg"), !r.warning,
+    `Read ${r.drawers} drawers (${r.small} small, ${r.large} large). ` +
+    (r.warning ? r.warning + ". " : "") + (r.notes ? "Note: " + r.notes + ". " : "") +
+    "Check the rows against the real thing, fix any line, then Add cabinet.");
+};
+$("#cabAdd").onclick = async ()=>{
+  const r = await j("/api/cabinet", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(cabBody())});
+  if(r && r.ok){
+    setMsg($("#cabMsg"), true, `Added ${r.id} with ${r.drawers} drawers.`);
+    $("#cabId").value = ""; $("#cabLabel").value = ""; $("#cabLayout").value = "";
+    $("#cabUrl").value = ""; $("#cabPhoto").value = ""; $("#cabPreview").innerHTML = "";
+    loadCabinets(); loadBins();
+  } else setMsg($("#cabMsg"), false, (r && r.error) || "not added");
+};
+
+let amzText = null;
+$("#amzFile").onchange = async ()=>{
+  const f = $("#amzFile").files[0];
+  $("#amzGo").style.display = "none"; amzText = null;
+  if(!f) return;
+  if(f.size > 40e6){ setMsg($("#amzMsg"), false, "That file is too big to be an order history CSV."); return; }
+  amzText = await f.text();
+  setMsg($("#amzMsg"), true, "Reading…");
+  const r = await j("/api/import_amazon_csv", {method:"POST", headers:{"Content-Type":"application/json"},
+                                               body: JSON.stringify({csv: amzText, dry_run: true})});
+  if(!r || !r.ok){ setMsg($("#amzMsg"), false, (r && r.error) || "could not read it"); return; }
+  const sk = r.skipped || {};
+  setMsg($("#amzMsg"), true,
+    `${r.lines} purchases in ${r.orders} orders. ${r.new_lines} are new` +
+    (r.already_on_file_orders ? `; ${r.already_on_file_orders} orders are already on file` : "") +
+    (sk.cancelled ? `; ${sk.cancelled} cancelled lines left out` : "") + ".");
+  if(r.new_lines) $("#amzGo").style.display = "";
+};
+$("#amzGo").onclick = async ()=>{
+  if(!amzText) return;
+  $("#amzGo").style.display = "none";
+  setMsg($("#amzMsg"), true, "Importing…");
+  const r = await j("/api/import_amazon_csv", {method:"POST", headers:{"Content-Type":"application/json"},
+                                               body: JSON.stringify({csv: amzText})});
+  if(r && r.ok) setMsg($("#amzMsg"), true, `Imported: ${r.purchases_added} purchases added.`);
+  else setMsg($("#amzMsg"), false, (r && r.error) || "import failed");
+};
+
+$("#rqSend").onclick = async ()=>{
+  const r = await j("/api/request", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({kind: $("#rqKind").value, message: $("#rqMsg").value,
+                          name: $("#rqName").value, reply_to: $("#rqMail").value})});
+  if(r && r.ok){ setMsg($("#rqMsgOut"), true, "Sent" + (r.ticket ? ` (ref ${r.ticket})` : "") + ". " + (r.note || "").replace(/^sent\s*—?\s*/,"")); $("#rqMsg").value = ""; }
+  else setMsg($("#rqMsgOut"), false, (r && r.error) || "not sent");
+};
+
+// ── the wall: the OTHER way into the same join ───────────────────────────────
+// Stowing goes part-first: scan a thing, pick a drawer. This goes drawer-first: open a
+// drawer, see what is in it, and fill it from the queue of parts that exist but have
+// nowhere to live yet. Same association, opposite starting point — which one you want
+// depends on whether you are holding a part or standing at the cabinet.
+let wallCab = null;
+async function loadWall(){
+  const d = await j("/api/bins");
+  if(d.error || !d.cabinets) return;
+  $("#wallTabs").innerHTML = d.cabinets.map(c =>
+    `<button data-cab="${c.id}">${c.id}</button>`).join("");
+  $("#wallTabs").querySelectorAll("button").forEach(b =>
+    b.onclick = ()=> wallMap(b.dataset.cab));
+  if(!d.cabinets.length){
+    $("#wallTabs").innerHTML = '<div class="hint">No cabinets yet. Add one under ⚙︎ Settings.</div>';
+    return;
+  }
+  wallMap(wallCab || d.cabinets[0].id);
+  refreshQueueCount();
+  loadCapacity();
+}
+
+// How full each cabinet is. The operator asked for capacity reporting and it existed only
+// as an endpoint nothing called.
+async function loadCapacity(){
+  const c = await j("/api/capacity");
+  if(c.error || !c.overall) return;
+  const bar = (o, label) => {
+    const cls = o.pct >= 90 ? "full" : o.pct >= 70 ? "warn" : "";
+    return `<div class="row"><span>${esc(label)}</span>
+      <span class="track"><span class="fill ${cls}" style="width:${Math.max(2, o.pct)}%"></span></span>
+      <span class="n">${o.used}/${o.total}</span></div>`;
+  };
+  $("#cap").innerHTML = bar(c.overall, "all") +
+    (c.containers||[]).map(x => bar(x, x.id)).join("");
+}
+
+async function refreshQueueCount(){
+  const q = await j("/api/items?unbinned=1&limit=200");
+  if(q.error) return;
+  const n = (q.items||[]).length;
+  const l = await j("/api/items?loose=1&limit=200");
+  const ln = l.error ? 0 : (l.items||[]).length;
+  $("#queueBtn").textContent = n ? `Awaiting a bin · ${n}`
+                                 : (ln ? `${ln} kept outside a drawer` : "Nothing awaiting");
+  $("#queueBtn").style.borderColor = n ? "var(--brass)" : "var(--rule)";
+}
+$("#queueBtn").onclick = ()=> openDrawer(null);
+
+// Print a tag for the CABINET you are looking at, so the unit itself is labelled and its
+// QR walks you back to this wall. Confirms first: this puts ink on a real roll.
+$("#cabTagBtn").onclick = async ()=>{
+  if(!wallCab) return toast("pick a cabinet first", true);
+  if(!confirm(`Print a tag for cabinet ${wallCab}?`)) return;
+  const btn = $("#cabTagBtn");
+  btn.disabled = true;
+  try{
+    const r = await j("/api/print", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({bin: wallCab})});
+    if(r.ok){
+      // "sent" is bytes the forwarder accepted, not a label you are holding. Say which.
+      toast(`Sent ${wallCab} · ${r.bytes}B — check it came out`);
+      if(r.clipped) toast("note: the text was shortened to fit — " + r.clipped, true);
+    } else toast(r.error || "print failed", true);
+  } finally { btn.disabled = false; }
+};
+// Opt-in browse of the receiving queue from the Stow flow — opens the sheet for the
+// currently-picked drawer (or the general queue if none is picked yet).
+// From HERE a pick fills the Stow form (operator, 12-23) instead of placing the part
+// blind: name, its codes and photo show, the quantity can be checked, and the green
+// button saves it -- the same path as a scan. Opened from the Wall it still places directly.
+$("#browseQueue").onclick = ()=> openDrawer(binEl.value || null, true);
+
+async function wallMap(cab){
+  wallCab = cab;
+  $("#wallTabs").querySelectorAll("button").forEach(b =>
+    b.classList.toggle("on", b.dataset.cab === cab));
+  const d = await j("/api/map?cabinet=" + encodeURIComponent(cab));
+  const map = $("#wallMap");
+  if(d.error || !d.found){ map.innerHTML = ""; return; }
+  const cols = d.cols || 8;
+  map.innerHTML = d.rows.map(row => {
+    const used = row.cells.reduce((n,c)=> n + (c.span||1), 0);
+    const pad  = used < cols ? Math.floor((cols - used)/2) : 0;
+    return (row.label ? `<div class="mface">${esc(row.label)}</div>` : "") +
+      `<div class="mrow" style="grid-template-columns:repeat(${cols},minmax(0,1fr));
+                 min-height:${Math.round(46*(row.units||1))}px">` +
+      (pad ? `<div style="grid-column:span ${pad}"></div>` : "") +
+      row.cells.map(c =>
+        `<div class="cell${c.items?" used":""}" style="grid-column:span ${c.span||1}"
+              data-id="${c.id}">${c.id.split("-")[1]||c.id}${
+              (c.hint||c.project)?`<small>${esc(c.hint||c.project)}</small>`:""}</div>`).join("") +
+      `</div>`;
+  }).join("");
+  map.querySelectorAll(".cell").forEach(el => el.onclick = ()=>{
+    if(navigator.vibrate) navigator.vibrate(20);
+    openDrawer(el.dataset.id);
+  });
+  $("#wallNote").textContent =
+    `${d.label} — ${d.occupied}/${d.drawers} in use · ${d.small} small, ${d.large} large`;
+}
+
+// ── the drawer sheet ─────────────────────────────────────────────────────────
+// bin === null means "the receiving queue with no drawer chosen yet" — you can still
+// browse what is waiting, you just cannot place anything until you pick a drawer.
+let dbBin = null, dbFromStow = false;
+async function openDrawer(bin, fromStow){
+  dbBin = bin;
+  dbFromStow = !!fromStow;
+  $("#dbTitle").textContent = bin ? "Drawer " + bin : "Awaiting a bin";
+  $("#dbQ").value = "";
+  $("#drawerbox").classList.add("on");
+  $("#dbContents").innerHTML = "";
+  if(bin){
+    const d = await j("/api/drawer?id=" + encodeURIComponent(bin));
+    // Each item already carries its last purchase and buy-again links from the server —
+    // show them here so tapping a drawer answers "what did this cost, when did I last buy
+    // it, how many per pack, and where do I get more" without leaving the wall.
+    $("#dbContents").innerHTML = (d.found && d.count)
+      ? d.items.map(i => {
+          const lo = i.last_order || null;
+          const bits = [];
+          if(lo && lo.unit_cost != null) bits.push(money(lo.unit_cost));
+          if(lo && lo.order_date) bits.push("last bought " + lo.order_date);
+          if(lo && (lo.vendor_raw || lo.source)) bits.push(esc(lo.vendor_raw || lo.source));
+          if(lo && lo.pack_qty && lo.pack_qty > 1) bits.push(Math.round(lo.pack_qty) + " per pack");
+          const links = (i.reorder||[]).map(b =>
+            `<a href="${b.url}" target="_blank" rel="noopener">Buy more · ${esc(b.label)}</a>`).join("");
+          return `<div class="have" data-id="${esc(i.id)}" data-name="${esc(i.name)}" style="cursor:pointer">
+            <div class="hn">${esc(i.name)} · <b>×${Math.round(i.qty)}</b> <span style="color:var(--muted)">›</span></div>
+            <div class="hmeta${bits.length ? "" : " none"}">${bits.length ? bits.join(" · ")
+                 : "no purchase linked yet — open Purchases to link one, and the price shows here"}</div>
+            ${i.mpn ? `<div class="hmeta">MPN ${esc(i.mpn)}</div>` : ""}
+            ${links ? `<div class="hbuy">${links}</div>` : ""}
+          </div>`;
+        }).join("")
+      : '<p class="hint">this drawer is empty</p>';
+    // Tapping a part opens its page in Parts -- counts, photos, purchase, reprint. The
+    // buy-again links inside the card still open the store, not the part.
+    $("#dbContents").querySelectorAll(".have[data-id]").forEach(el => el.onclick = (ev)=>{
+      if(ev.target.closest("a")) return;
+      $("#drawerbox").classList.remove("on");
+      openPart(el.dataset.id, el.dataset.name);
+    });
+  }
+  fillDrawerPicks("");
+}
+$("#dbCancel").onclick = ()=> $("#drawerbox").classList.remove("on");
+$("#drawerbox").onclick = (e)=>{ if(e.target.id === "drawerbox") $("#drawerbox").classList.remove("on"); };
+let dbT;
+$("#dbQ").addEventListener("input", ()=>{
+  clearTimeout(dbT); dbT = setTimeout(()=> fillDrawerPicks($("#dbQ").value.trim()), 250);
+});
+
+let dbSeg = "queue";
+$("#segQueue").onclick = ()=>{ dbSeg = "queue"; markSeg(); fillDrawerPicks($("#dbQ").value.trim()); };
+$("#segLoose").onclick = ()=>{ dbSeg = "loose"; markSeg(); fillDrawerPicks($("#dbQ").value.trim()); };
+function markSeg(){
+  $("#segQueue").classList.toggle("on", dbSeg === "queue");
+  $("#segLoose").classList.toggle("on", dbSeg === "loose");
+}
+
+async function fillDrawerPicks(q){
+  // Three lists, one screen. A search term beats the segment, because when you are
+  // hunting a specific part you do not care which group it is filed under.
+  const url = q ? "/api/items?limit=40&q=" + encodeURIComponent(q)
+                : (dbSeg === "loose" ? "/api/items?loose=1&limit=60"
+                                     : "/api/items?unbinned=1&limit=60");
+  const d = await j(url);
+  if(d.error) return;
+  $("#dbQueueNote").textContent = q ? "searching everything"
+    : (dbSeg === "loose" ? "kept outside a drawer" : "waiting to be stowed");
+  $("#dbList").innerHTML = (d.items||[]).map(i => {
+    const loose = i.placement === "loose";
+    return `<div class="pick" data-id="${i.id}" data-loose="${loose?1:0}"
+              data-qr="${esc(i.ck_qr || "")}" data-qty="${Number(i.qty) || 0}">${esc(i.name)}
+      <div class="w">${esc(i.where_ || (loose ? (i.stow_hint || "not in a drawer")
+                                              : "no drawer yet"))}${
+        i.qty ? " · ×" + Math.round(i.qty) : ""}</div>
+      <div class="row2">
+        <span class="lo">${loose ? "kept outside a drawer" : ""}</span>
+        <button class="ack">${loose ? "Put it in a drawer" : "Not in a drawer"}</button>
+      </div></div>`;
+  }).join("")
+    || (q ? boughtNotStowed(q, d.purchases_matching || 0)
+          : dbSeg === "loose"
+            ? '<p class="hint">nothing is filed outside a drawer yet</p>'
+            : '<p class="hint">nothing is waiting — everything has a drawer or is filed elsewhere</p>');
+
+  const jump = $("#dbList").querySelector("[data-gopool]");
+  if(jump) jump.onclick = ()=>{ $("#pq").value = jump.dataset.gopool; showView("pool"); };
+
+  $("#dbList").querySelectorAll(".pick").forEach(el => {
+    const id = el.dataset.id, loose = el.dataset.loose === "1";
+    // Tapping the row places it in the open drawer. That is the common case.
+    el.onclick = async ()=>{
+      if(dbFromStow) return stowFromQueue(el.dataset.qr || id, el.dataset.qty);
+      if(!dbBin){ toast("pick a drawer on the wall first", true); return; }
+      const r = await j("/api/item_update", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({item_id: id, bin: dbBin})});
+      if(r.ok){
+        toast("Placed in " + dbBin);
+        if(navigator.vibrate) navigator.vibrate(35);
+        openDrawer(dbBin); wallMap(wallCab); refreshQueueCount();
+      } else toast(r.error || "could not place it", true);
+    };
+    // The ack button is the other answer: it IS inventory, it just does not live in a
+    // drawer. That takes it off the queue without inventing a location for it.
+    el.querySelector(".ack").onclick = async (ev)=>{
+      ev.stopPropagation();
+      let hint = null;
+      if(!loose){
+        hint = prompt("Where does it live? (optional)", "");
+        if(hint === null) return;          // cancelled: change nothing
+      }
+      const body = loose ? {item_id: id, no_bin: false}
+                         : {item_id: id, no_bin: true, stow_hint: hint};
+      const r = await j("/api/item_update", {method:"POST",
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+      if(r.ok){
+        toast(loose ? "Back on the queue" : "Filed as stored outside a drawer");
+        fillDrawerPicks($("#dbQ").value.trim());
+        refreshQueueCount();
+      } else toast(r.error || "could not update it", true);
+    };
+  });
+}
+
+// ── the purchase pool ────────────────────────────────────────────────────────
+// Eleven years of buying, searchable, and NOT inventory. Nothing on this screen claims
+// you own anything -- it is what you paid, when, and where it came from. The join to a
+// real shelf item is a deliberate tap ("This is that"), never an inference, which is the
+// whole point of the operator's model: history in a pool, reality on the shelf, a human
+// deciding they are the same thing.
+let pqT;
+$("#pq").addEventListener("input", ()=>{
+  clearTimeout(pqT); pqT = setTimeout(()=> loadPool($("#pq").value.trim()), 300);
+});
+$("#pUnlinked").onchange = ()=> loadPool($("#pq").value.trim());
+
+// Product titles are vendor text and land straight in innerHTML. An unescaped
+// angle bracket in an Amazon listing name would silently break the row it is in.
+const esc = t => String(t == null ? "" : t)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+const money = v => v === null || v === undefined ? "—" : "$" + Number(v).toFixed(2);
+
+// "nothing matches" is the wrong answer when the shelf is empty and the receipt
+// is not. 4,339 purchase lines sit against 8 stock rows, so a miss on the shelf
+// usually means NEVER STOWED, not never owned -- and telling the operator the
+// first when it is the second is how a part gets bought twice. Same ruling the
+// dashboard's Parts page makes; the two clients must not disagree about this.
+function boughtNotStowed(q, n){
+  if(!n) return '<p class="hint">nothing on the shelf, and no purchase matches either</p>';
+  return `<div class="hint" style="border:1px solid var(--brass);border-radius:8px;padding:10px">
+    <b style="color:var(--brass)">You bought this — it is not stowed.</b><br>
+    ${n} purchase ${n === 1 ? "line" : "lines"} match "${esc(q)}", and no drawer claims any of it.
+    <button data-gopool="${esc(q)}" style="margin-top:8px">See the ${n === 1 ? "purchase" : "purchases"}</button>
+  </div>`;
+}
+
+async function loadPool(q){
+  const un = $("#pUnlinked").checked ? "&unlinked=1" : "";
+  const d = await j("/api/purchases?limit=60&q=" + encodeURIComponent(q||"") + un);
+  if(d.error) return;
+  // An empty box BROWSES. Saying "0 results" over a four-thousand-line history is how a
+  // working pool gets mistaken for a wiped one.
+  $("#poolStat").textContent = d.mode === "recent"
+    ? `most recent of ${d.pool_total} lines`
+    : `${d.count} of ${d.pool_total} lines`;
+  $("#plist").innerHTML = (d.purchases||[]).map(p => {
+    const tag = p.status.startsWith("cancelled") ? '<span class="tag t-cx">cancelled</span>'
+              : p.counts_as_bought ? '<span class="tag t-buy">bought</span>'
+              : '<span class="tag t-cart">cart only</span>';
+    const linked = p.linked ? '<span class="tag t-link">linked</span>' : "";
+    const when = p.order_date || "date unknown";
+    const qty  = p.qty && p.qty !== 1 ? ` · ×${p.qty}` : "";
+    return `<div class="pu" data-id="${p.id}" data-what="${esc(p.what||"")}">
+      <div class="top">
+        ${p.thumb_id ? `<img class="pth" src="/photos/${p.thumb_id}.jpg" loading="lazy"
+             onerror="this.remove()">` : ""}
+        <div>
+          <div class="nm">${esc(p.what||"(no description)")}</div>
+          <div class="meta">${tag}${linked}${esc(p.source||"")} · ${when}${qty}${
+            p.order_no ? " · " + esc(p.order_no) : ""}</div>
+        </div>
+        <div class="amt">${money(p.line_total !== null && p.line_total !== undefined
+                                 ? p.line_total : p.unit_cost)}
+          ${p.unit_cost === null ? "<small>price not captured</small>"
+            : (p.qty && p.qty !== 1 ? `<small>${money(p.unit_cost)} each</small>` : "")}</div>
+      </div>
+      <div class="acts">
+        ${p.url ? `<a class="btn" href="${p.url}" target="_blank" rel="noopener">${
+                    p.url_exact ? "Open the listing" : "Search the vendor"}</a>`
+                : `<div class="btn" style="opacity:.45">no link</div>`}
+        <button class="ghost p-link">${p.linked ? "Re-link" : "This is on my shelf"}</button>
+      </div>
+    </div>`;
+  }).join("") || '<p class="hint">nothing matches</p>';
+
+  $("#plist").querySelectorAll(".pu").forEach(el => {
+    el.querySelector(".top").onclick = ()=> el.classList.toggle("open");
+    el.querySelector(".p-link").onclick = (ev)=>{
+      ev.stopPropagation();
+      openLink(el.dataset.id, el.dataset.what);
+    };
+  });
+}
+
+// ── linking a purchase to a real shelf item ──────────────────────────────────
+let linkLine = null;
+function openLink(lineId, what){
+  linkLine = lineId;
+  $("#linkWhat").textContent = what;
+  $("#linkQ").value = "";
+  $("#linkbox").classList.add("on");
+  fillLink("");
+}
+$("#linkCancel").onclick = ()=> $("#linkbox").classList.remove("on");
+$("#linkbox").onclick = (e)=>{ if(e.target.id === "linkbox") $("#linkbox").classList.remove("on"); };
+let lqT;
+$("#linkQ").addEventListener("input", ()=>{
+  clearTimeout(lqT); lqT = setTimeout(()=> fillLink($("#linkQ").value.trim()), 250);
+});
+
+async function fillLink(q){
+  const d = await j("/api/items?q=" + encodeURIComponent(q||""));
+  if(d.error) return;
+  $("#linkList").innerHTML = (d.items||[]).map(i =>
+    `<div class="pick" data-id="${i.id}">${esc(i.name)}
+       <div class="w">${esc(i.where_ || "not stowed")}</div></div>`).join("")
+    || '<p class="hint">nothing on the shelf matches — stow it first, then link it</p>';
+  $("#linkList").querySelectorAll(".pick").forEach(el => {
+    el.onclick = async ()=>{
+      const r = await j("/api/link_purchase", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({line_id: Number(linkLine), item_id: el.dataset.id})});
+      if(r.ok){
+        toast("Linked · that part now has " + r.purchase_history_lines + " purchase(s)");
+        $("#linkbox").classList.remove("on");
+        loadPool($("#pq").value.trim());
+      } else toast(r.error || "link failed", true);
+    };
+  });
+}
+
+let bqT;
+$("#bq").addEventListener("input", ()=>{
+  clearTimeout(bqT); bqT = setTimeout(()=> loadItems($("#bq").value.trim()), 300);
+});
+
+let browseCat = "";
+// Open one part's page in Parts, from anywhere (the wall's drawer view, a search).
+async function openPart(id, name){
+  $("#bq").value = name || "";
+  showView("browse");
+  await loadItems(name || "");
+  const el = document.querySelector(`#blist .it[data-id="${CSS.escape(id)}"]`);
+  if(!el){ toast("Couldn't open that part — search for it under Parts", true); return; }
+  el.classList.add("open");
+  loadDetail(el, id);
+  el.scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+async function loadItems(q){
+  let url = "/api/items?q=" + encodeURIComponent(q||"");
+  if(browseCat === "__uncat__") url += "&uncategorised=1";
+  else if(browseCat) url += "&category=" + encodeURIComponent(browseCat);
+  const d = await j(url);
+  if(!allBins.length){
+    const b = await j("/api/bins");
+    allBins = (b.drawers||[]).map(x => x.id);
+  }
+  const opts = ['<option value="">— unbinned —</option>']
+    .concat(allBins.map(b => `<option value="${b}">${b}</option>`)).join("");
+  $("#blist").innerHTML = d.items.map(i => `
+    <div class="it" data-id="${i.id}">
+      <div class="top">
+        ${i.photos && i.thumb_id ? `<img class="th" src="/photos/${i.thumb_id}.jpg" onerror="this.style.visibility='hidden'">`
+                   : `<div class="th"></div>`}
+        <div>
+          <div class="nm">${i.name}</div>
+          <div class="meta">${i.where_ || "not stowed"}${i.mpn ? " · " + i.mpn : ""}${
+            i.identity_state !== "confirmed" ? ' · <span style="color:var(--flesh-soft)">'
+              + i.identity_state + "</span>" : ""}</div>
+        </div>
+        <div class="qv">${Math.round(i.qty)}${i.reserved > 0
+          ? `<small>${Math.round(i.reserved)} reserved</small>` : ""}</div>
+      </div>
+      <div class="edit">
+        <input class="full e-name" value="${(i.name||"").replace(/"/g,"&quot;")}">
+        <input class="full e-cat" placeholder="category — e.g. resistors, sensors, connectors"
+               value="${(i.category||"").replace(/"/g,"&quot;")}">
+        <select class="e-bin">${opts}</select>
+        <input class="e-qty" type="number" inputmode="numeric" value="${Math.round(i.qty)}">
+        <button class="ghost e-sugg">✨ Suggest name</button>
+        ${i.identity_state !== "confirmed"
+          ? `<button class="ghost e-conf" style="border-color:var(--good)">✓ Name is right</button>` : ""}
+        <button class="ghost e-save">Save</button>
+        <button class="ghost danger e-del">Delete</button>
+      </div>
+      <div class="detail" data-loaded="0"><p class="hint">loading…</p></div>
+    </div>`).join("") || '<p class="hint">nothing matches</p>';
+
+  $("#blist").querySelectorAll(".it").forEach(el => {
+    const id = el.dataset.id;
+    const first = (d.items.find(x => x.id === id).where_ || "").split(":")[0];
+    const sel = el.querySelector(".e-bin");
+    if(first) sel.value = first;
+    el.querySelector(".top").onclick = ()=>{
+      el.classList.toggle("open");
+      if(el.classList.contains("open")) loadDetail(el, id);
+    };
+    el.querySelector(".e-save").onclick = async (ev)=>{
+      ev.stopPropagation();
+      const r = await j("/api/item_update", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({item_id:id, name: el.querySelector(".e-name").value,
+                              category: el.querySelector(".e-cat").value,
+                              bin: sel.value, qty: el.querySelector(".e-qty").value})});
+      if(r.ok){ toast("Saved · " + (r.changed.join(", ")||"no change")); loadCategories(); loadItems($("#bq").value.trim()); }
+      else toast(r.error || "save failed", true);
+    };
+    // "The guessed name is right." Confirms the name exactly as it stands; nothing else in
+    // the row is sent, so an untouched quantity or drawer cannot ride along.
+    const conf = el.querySelector(".e-conf");
+    if(conf) conf.onclick = async (ev)=>{
+      ev.stopPropagation();
+      const r = await j("/api/item_update", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({item_id:id, confirm_name:true})});
+      if(r.ok){ toast("Name confirmed"); loadItems($("#bq").value.trim()); loadAttention(); }
+      else toast(r.error || "could not confirm", true);
+    };
+    // A specific name from everything known about THIS part -- barcodes, linked
+    // purchases, text read off its photos. It lands in the box; Save stays the
+    // operator's decision.
+    el.querySelector(".e-sugg").onclick = async (ev)=>{
+      ev.stopPropagation();
+      const b = ev.currentTarget; b.disabled = true; b.textContent = "✨ thinking…";
+      const r = await j("/api/name", {method:"POST", headers:{"Content-Type":"application/json"},
+                                      body: JSON.stringify({item_id: id})});
+      b.disabled = false; b.textContent = "✨ Suggest name";
+      if(r && r.ok && !r.same_as_current){
+        el.querySelector(".e-name").value = r.name;
+        toast("Suggested: " + r.name + (r.why ? " — " + r.why : "") + " · tap Save to keep it");
+      } else if(r && r.ok) toast("The current name already fits");
+      else toast((r && r.note) || "no suggestion", true);
+    };
+    el.querySelector(".e-del").onclick = async (ev)=>{
+      ev.stopPropagation();
+      if(!confirm("Delete this item and its photos? The audit trail is kept.")) return;
+      const r = await j("/api/item_delete", {method:"POST",
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({item_id:id})});
+      if(r.ok){ toast("Deleted " + r.name); loadItems($("#bq").value.trim()); }
+      else toast(r.error || "delete failed", true);
+    };
+  });
+}
+
+// ── clearer names for parts already on the shelf ─────────────────────────────
+// Made in a batch (tools/propose_names.py) from each part's barcodes, purchases and photo
+// text. Each one is a suggestion: Use (editable first) or Keep current.
+async function loadNameProposals(){
+  const box = $("#nameProps");
+  const d = await j("/api/name_proposals");
+  if(!d || d.error || !d.count){ box.style.display = "none"; return; }
+  box.style.display = "";
+  const open = box.dataset.open === "1";
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center">
+      <b>✨ ${d.count} part${d.count > 1 ? "s" : ""}: clearer names &amp; search tags</b>
+      <button class="ghost" id="npToggle" style="width:auto;padding:8px 12px">${open ? "Hide" : "Review"}</button></div>` +
+    (open ? `<button class="ghost" id="npAll" style="margin-top:9px">✓ Use all ${d.count}</button>` : "") +
+    (open ? d.proposals.map(p => `<div class="np" data-id="${p.item_id}" style="margin-top:10px;
+         padding-top:10px;border-top:1px solid var(--rule)">
+        <div style="color:var(--muted);font-size:12.5px;text-decoration:line-through">${esc(p.current)}</div>
+        <input class="full np-name" value="${esc(p.proposed)}">
+        <div class="hint" style="margin:4px 0 2px">${esc(p.why || "")}</div>
+        <div class="hint" style="margin:0 0 6px;color:var(--good)">${esc([p.mpn, p.manufacturer, p.category]
+          .filter(Boolean).join(" · "))}${(()=>{ try{ const k = JSON.parse(p.keywords || "[]");
+            return k.length ? " — finds it by: " + esc(k.join(", ")) : ""; }catch(e){ return ""; } })()}</div>
+        <div class="row"><button class="np-use">✓ Use</button>
+          <button class="ghost np-keep">Keep current</button></div></div>`).join("") : "");
+  $("#npToggle").onclick = ()=>{ box.dataset.open = open ? "0" : "1"; loadNameProposals(); };
+  const all = $("#npAll");
+  if(all) all.onclick = async ()=>{
+    if(!confirm(`Rename and tag all ${d.count} parts as suggested?`)) return;
+    all.disabled = true;
+    let ok = 0, bad = 0;
+    for(const row of box.querySelectorAll(".np")){
+      const r = await j("/api/name_proposal", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({item_id: row.dataset.id, action: "accept",
+                              name: row.querySelector(".np-name").value.trim()})});
+      (r && r.ok) ? ok++ : bad++;
+      all.textContent = `✓ ${ok} done${bad ? " · " + bad + " failed" : ""}…`;
+    }
+    toast(`Renamed ${ok}` + (bad ? ` · ${bad} failed` : ""), !!bad);
+    loadNameProposals(); loadItems($("#bq").value.trim());
+  };
+  box.querySelectorAll(".np").forEach(row => {
+    const act = async (action)=>{
+      row.querySelectorAll("button").forEach(b => b.disabled = true);
+      const r = await j("/api/name_proposal", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({item_id: row.dataset.id, action,
+                              name: row.querySelector(".np-name").value.trim()})});
+      if(r && r.ok){
+        toast(action === "accept" ? "Renamed" : "Kept the current name");
+        loadNameProposals(); loadItems($("#bq").value.trim());
+      } else {
+        row.querySelectorAll("button").forEach(b => b.disabled = false);
+        toast((r && r.error) || "failed", true);
+      }
+    };
+    row.querySelector(".np-use").onclick = ()=> act("accept");
+    row.querySelector(".np-keep").onclick = ()=> act("dismiss");
+  });
+}
+
+// ── what is incomplete ───────────────────────────────────────────────────────
+// Every one of these was already true and completely invisible: most parts had no
+// purchase linked, most had no photo, half had no counted quantity. A number in an audit
+// is a fact; a list you can tap is a task.
+async function loadAttention(){
+  const d = await j("/api/attention");
+  const box = $("#attn");
+  if(d.error || !d.categories){ box.style.display = "none"; return; }
+  const open = d.categories.filter(c => c.count > 0);
+  if(!open.length){
+    box.style.display = "";
+    box.innerHTML = `<div class="ahead"><b>Nothing needs attention</b>
+      <span class="hint">${d.items_total} parts, all complete</span></div>`;
+    return;
+  }
+  box.style.display = "";
+  box.innerHTML = `<div class="ahead"><b>Needs attention</b>
+      <span class="hint">${d.open_issues} gaps across ${d.items_total} parts</span></div>` +
+    open.map(c => `<div class="arow" data-kind="${c.kind}">
+        <span class="an">${c.count}</span><span class="al">${esc(c.label)}</span>
+      </div>
+      <div class="names">${c.items.map(i => `<b class="an-part" data-id="${esc(i.id)}"
+          data-name="${esc(i.name)}" style="cursor:pointer;text-decoration:underline dotted">${esc(i.name)}</b>`).join(" · ")}${
+        c.count > c.items.length ? ` … <a href="#" class="an-more" data-kind="${c.kind}">show all ${c.count}</a>` : ""}</div>`).join("");
+  // A list you can tap is a task: each name opens that part, where the fix is.
+  box.querySelectorAll(".an-part").forEach(b => b.onclick = (ev)=>{
+    ev.stopPropagation(); openPart(b.dataset.id, b.dataset.name);
+  });
+  box.querySelectorAll(".an-more").forEach(a => a.onclick = async (ev)=>{
+    ev.preventDefault(); ev.stopPropagation();
+    const k = await j("/api/attention?kind=" + encodeURIComponent(a.dataset.kind));
+    const cat = (k.categories || []).find(x => x.kind === a.dataset.kind);
+    if(!cat) return;
+    const holder = a.parentElement;
+    holder.innerHTML = cat.items.map(i => `<b class="an-part" data-id="${esc(i.id)}"
+        data-name="${esc(i.name)}" style="cursor:pointer;text-decoration:underline dotted">${esc(i.name)}</b>`).join(" · ");
+    holder.querySelectorAll(".an-part").forEach(b => b.onclick = (e)=>{
+      e.stopPropagation(); openPart(b.dataset.id, b.dataset.name);
+    });
+  });
+  box.querySelectorAll(".arow").forEach(el => {
+    el.onclick = ()=>{
+      const wasOn = el.classList.contains("on");
+      box.querySelectorAll(".arow").forEach(x => x.classList.remove("on"));
+      if(!wasOn) el.classList.add("on");
+    };
+  });
+}
+
+// ── part detail: what it cost, when, and what it is committed to ─────────────
+// Fetched per part, only when a row is opened -- 4,291 pool lines must not be joined for
+// every row of a list. Every number here comes from LINKED purchases, so a part nobody
+// has linked yet says "not linked to a purchase yet" instead of showing $0 and implying
+// it was free.
+async function loadDetail(el, id){
+  const box = el.querySelector(".detail");
+  if(box.dataset.loaded === "1") return;
+  const d = await j("/api/part?id=" + encodeURIComponent(id));
+  if(d.error){ box.innerHTML = '<p class="hint">could not load</p>'; return; }
+  box.dataset.loaded = "1";
+  if(!d.found){ box.innerHTML = '<p class="hint">no detail for this part</p>'; return; }
+
+  const bought = (d.purchase_history||[]).filter(h => h.counts_as_bought);
+  const money = v => (v === null || v === undefined) ? null : "$" + Number(v).toFixed(2);
+
+  const kv = (k, v, note) => `<div class="kv"><div class="k">${k}</div>` +
+    (v !== null && v !== undefined
+       ? `<div class="v">${v}</div>`
+       : `<div class="v none">${note || "not known"}</div>`) + `</div>`;
+
+  const hist = (d.purchase_history||[]).map(h => `
+    <li><div>
+      <div class="${h.status.startsWith("cancelled") ? "cx" : ""}">${esc(h.vendor_raw || h.source || "")}
+        · ${h.order_date || "date unknown"}</div>
+      <div class="h2">${esc(h.status)}${h.order_no ? " · " + esc(h.order_no) : ""}</div>
+    </div><div class="amt">${money(h.line_total) || "—"}</div></li>`).join("");
+
+  box.innerHTML = `
+    ${d.about ? `<div style="font-size:13.5px;line-height:1.45;margin:2px 0 10px">${esc(d.about)}</div>` : ""}
+    ${(d.mpn || d.manufacturer || d.category) ? `<div class="hint" style="margin:-4px 0 10px">${
+      esc([d.manufacturer, d.mpn, d.category].filter(Boolean).join(" · "))}</div>` : ""}
+    ${(d.stock||[]).length ? `<div class="counts">` + (d.stock||[]).map(x => `
+        <div class="crow" data-bin="${esc(x.bin_id||"")}">
+          <span class="cb">${esc(x.bin_id || "no drawer")}</span>
+          <button class="ghost cminus" title="one fewer">−</button>
+          <input class="cqty" type="number" inputmode="decimal" step="any" min="0" value="${Number(x.qty) || 0}">
+          <button class="ghost cplus" title="one more">+</button>
+          <button class="ghost cset">Set</button>
+        </div>`).join("") + `</div>` : ""}
+    <div class="dgrid">
+      ${kv("Last paid", money(d.last_paid), "never bought")}
+      ${kv("Times bought", d.times_bought || null, "none linked")}
+      ${kv("Total spent", money(d.total_spent) || null, "—")}
+    </div>
+    <div class="hint" style="margin:-4px 0 8px">
+      ${d.last_bought_on ? "last bought " + d.last_bought_on +
+          (d.last_vendor ? " from " + esc(d.last_vendor) : "")
+        : "not linked to a purchase yet — find it under Purchases and tap \u201cThis is on my shelf\u201d"}
+    </div>
+    ${(d.buy_again||[]).length ? `<div class="buyagain">` +
+      d.buy_again.map(b => `<a href="${b.url}" target="_blank" rel="noopener">Buy again · ${esc(b.label)}</a>`).join("")
+      + `</div>` : ""}
+    ${hist ? `<div class="k" style="font-size:10.5px;color:var(--muted);text-transform:uppercase;
+        letter-spacing:.04em;margin-top:8px">Purchase history</div><ul class="hist">${hist}</ul>` : ""}
+    <div class="suggestlink" data-suggest="1"></div>
+    <div class="dshots" data-shots="1"></div>
+    <button class="ghost d-addph" style="margin:4px 0 2px">📷 Add photos</button>
+    <input class="d-phin" type="file" accept="image/*" multiple hidden>
+    ${d.split && d.split.qty_known ? `<div class="split">
+        <span>On hand <b>${d.split.on_hand}</b></span>
+        <span class="av">Available <b>${d.split.available}</b></span>
+        <span>Reserved <b>${d.split.reserved}</b></span></div>` +
+      (d.split.warning ? `<div class="hint" style="color:var(--flesh-soft)">${esc(d.split.warning)}</div>` : "") +
+      (d.split.by_project || []).map(p => `<div class="resv">
+        <span class="projtag" data-proj="${esc(p.slug)}">${esc(p.name)}</span>
+        <span>${p.qty} reserved</span>
+        <button class="ghost r-rel" data-proj="${esc(p.slug)}" data-name="${esc(p.name)}"
+                data-qty="${p.qty}">Release</button></div>`).join("") : ""}
+    <div class="usedin" data-usedin="1"></div>
+    ${(d.stock||[]).filter(x => x.bin_id).length ? `<div class="reprint">` +
+        (d.stock||[]).filter(x => x.bin_id).map(x =>
+          `<button class="ghost p-lbl" data-bin="${esc(x.bin_id)}">🏷 Reprint ${esc(x.bin_id)}</button>`
+        ).join("") + `</div>`
+      : `<div class="hint" style="margin-top:9px">no drawer yet — nothing to label</div>`}
+    <div class="assign">
+      <select class="a-act"><option value="reserved">Reserve</option>
+        <option value="consumed">Use up</option></select>
+      <select class="a-proj"><option value="">— pick a project —</option></select>
+      <input class="a-qty" type="number" inputmode="decimal" step="any" min="0" value="1">
+      <button class="ghost a-go">Save</button>
+    </div>
+    <div class="hint" style="margin-top:6px">Reserve holds stock for a project (it stays on the
+      shelf, no longer available). Use up takes it out of stock. Both carry the last real
+      purchase price onto the project.</div>`;
+
+  // The project is CHOSEN from the list -- or created on purpose -- never typed free-hand,
+  // so a typo cannot quietly invent a project and park stock on it.
+  const projSel = box.querySelector(".a-proj");
+  j("/api/projects").then(r => {
+    if(!r || !r.projects) return;
+    projSel.innerHTML = '<option value="">— pick a project —</option>' +
+      r.projects.map(p => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join("") +
+      '<option value="__new__">+ New project…</option>';
+  });
+  projSel.onclick = e => e.stopPropagation();
+  box.querySelector(".a-act").onclick = e => e.stopPropagation();
+  box.querySelectorAll(".r-rel").forEach(b => b.onclick = async (ev)=>{
+    ev.stopPropagation();
+    const left = Number(b.dataset.qty);
+    const ans = prompt(`Release how many of the ${left} reserved for ${b.dataset.name}?`, String(left));
+    if(ans === null) return;
+    const n = Number(ans);
+    if(!(n > 0)) return toast("enter a quantity above 0", true);
+    const r = await j("/api/assign", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({item_id: id, project: b.dataset.proj, qty: n, state: "returned"})});
+    if(r && r.ok){
+      toast(`Released ${r.qty} from ${r.project_name} · ${r.split.available} available now`);
+      box.dataset.loaded = "0"; loadDetail(el, id);
+    } else toast((r && r.error) || "could not release", true);
+  });
+
+  box.querySelector(".a-go").onclick = async (ev)=>{
+    ev.stopPropagation();
+    let proj = projSel.value, create = false;
+    if(!proj) return toast("pick a project first", true);
+    if(proj === "__new__"){
+      proj = (prompt("New project name") || "").trim();
+      if(!proj) return;
+      create = true;
+    }
+    const act = box.querySelector(".a-act").value;
+    const qty = Number(box.querySelector(".a-qty").value);
+    if(!(qty > 0)) return toast("enter a quantity above 0", true);
+    const r = await j("/api/assign", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({item_id: id, project: proj, qty, state: act,
+                            create_project: create})});
+    if(r.ok){
+      toast(`${act === "reserved" ? "Reserved" : "Used"} ${r.qty} for ${r.project_name}` +
+            (r.split && r.split.available != null ? ` · ${r.split.available} available` : "") +
+            (r.value !== null && r.value !== undefined ? ` · $${r.value}` : " · price unknown"));
+      box.dataset.loaded = "0";
+      loadDetail(el, id);
+    } else toast(r.error || "could not assign", true);
+  };
+  // ── per-drawer count controls ──────────────────────────────────────────────
+  box.querySelectorAll(".crow").forEach(row => {
+    const bin = row.dataset.bin;
+    const qty = row.querySelector(".cqty");
+    // Taps are applied to the box IMMEDIATELY and the writes go out one at a time, in
+    // order, each carrying the absolute count. Reading the box and waiting for the server
+    // before updating it meant three quick + taps all read 10 and all wrote 11.
+    let chain = Promise.resolve(), confirmed = Number(qty.value) || 0;
+    const send = async (n)=>{
+      const body = {item_id: id, qty: n};
+      // Name the drawer. Without it the server refuses a part held in several drawers,
+      // and it is right to -- "set it to 3" has no single meaning across two drawers.
+      // The no-drawer row has no id to name, so it says so explicitly.
+      if(bin) body.bin = bin; else body.unbinned = true;
+      let r;
+      try{
+        r = await j("/api/item_update", {method:"POST",
+          headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+      }catch(e){ r = {ok:false, error:"no answer from the server"}; }
+      if(r && r.ok){
+        confirmed = n;
+        if(Number(qty.value) === n){          // the last tap has landed
+          toast(`${bin || "unbinned"} now ${n}`);
+          loadItems($("#bq").value.trim());   // the list total follows
+        }
+      } else {
+        // Put the box back to what the server actually holds, not what was hoped for.
+        qty.value = confirmed;
+        toast((r && r.error) || "could not update the count", true);
+      }
+    };
+    const write = (n)=>{
+      if(!(n >= 0)) return toast("a drawer cannot hold less than nothing", true);
+      qty.value = n;
+      if(navigator.vibrate) navigator.vibrate(18);
+      chain = chain.then(()=>send(n));
+    };
+    // parseFloat, not parseInt: wire by the metre and filament by the kilo are counted
+    // in fractions, and parseInt quietly turned 2.5 into 2.
+    const cur = ()=> Number.parseFloat(qty.value) || 0;
+    row.querySelector(".cminus").onclick = e => {
+      e.stopPropagation(); write(Math.max(0, cur() - 1));
+    };
+    row.querySelector(".cplus").onclick = e => {
+      e.stopPropagation(); write(cur() + 1);
+    };
+    row.querySelector(".cset").onclick = e => {
+      e.stopPropagation(); write(Number.parseFloat(qty.value));
+    };
+    qty.onclick = e => e.stopPropagation();
+  });
+
+  box.querySelectorAll("input").forEach(i => i.onclick = e => e.stopPropagation());
+
+  // Reprint the tag for the drawer this part lives in. Confirms first -- this puts ink on
+  // a real roll -- and reports that bytes were ACCEPTED, which is not the same as a label
+  // you are holding.
+  box.querySelectorAll(".p-lbl").forEach(b => b.onclick = async (ev)=>{
+    ev.stopPropagation();
+    const bin = b.dataset.bin;
+    if(!confirm(`Reprint the label for drawer ${bin}?`)) return;
+    b.disabled = true;
+    try{
+      const r = await j("/api/print", {method:"POST",
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({bin})});
+      if(r.ok){
+        toast(`Sent ${bin} · ${r.bytes}B — check it came out`);
+        if(r.clipped) toast("text shortened to fit: " + r.clipped, true);
+      } else toast(r.error || "print failed", true);
+    } finally { b.disabled = false; }
+  });
+
+  // Photos on an EXISTING part: review them, add none here, remove the bad ones. The
+  // endpoint for this existed from the start and nothing had ever called it, so photos
+  // were write-only once a part was stowed.
+  loadItemPhotos(box, id);
+  // Photos for a part already on the shelf. Each is uploaded straight onto the part; the
+  // server re-reads it and, if the part still has only a placeholder name, names it.
+  const addBtn = box.querySelector(".d-addph"), phIn = box.querySelector(".d-phin");
+  if(addBtn && phIn){
+    addBtn.onclick = (ev)=>{ ev.stopPropagation(); phIn.click(); };
+    phIn.onclick = (ev)=> ev.stopPropagation();
+    phIn.onchange = async ()=>{
+      const files = Array.from(phIn.files || []); phIn.value = "";
+      let ok = 0;
+      for(const f of files){
+        addBtn.textContent = `📷 uploading ${ok + 1} of ${files.length}…`;
+        const r = await j("/api/photo", {method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify({image_b64: await shrinkPhoto(f), item_id: id})});
+        if(r && r.ok) ok++;
+      }
+      addBtn.textContent = "📷 Add photos";
+      toast(`${ok} photo${ok === 1 ? "" : "s"} added` + (ok < files.length ? ` · ${files.length - ok} failed` : ""),
+            ok < files.length);
+      loadItemPhotos(box, id);
+    };
+  }
+  loadWhereUsed(box, id);
+  if(!bought.length) loadSuggestions(box, id, d.name);
+
+  // A project tag is the way into the rollup. /api/project reported what a project has
+  // committed and what it cost, and no screen asked it.
+  box.querySelectorAll(".projtag").forEach(t => t.onclick = async (ev)=>{
+    ev.stopPropagation();
+    const r = await j("/api/project?slug=" + encodeURIComponent(t.dataset.proj));
+    if(r.error || !r.found) return toast("no such project", true);
+    $("#dbTitle").textContent = r.name || r.project;
+    $("#dbContents").innerHTML =
+      `<div class="have"><b>$${(r.committed_value||0).toFixed(2)}</b> committed across
+         ${r.lines.length} line(s)${r.lines_without_a_known_price
+           ? ` · ${r.lines_without_a_known_price} with no known price, excluded rather than guessed`
+           : ""}</div>` +
+      r.lines.map(l => `<div class="have">${esc(l.name)} · ×${l.qty} ${esc(l.state)}
+         <span style="float:right">${l.value !== null && l.value !== undefined
+           ? "$" + Number(l.value).toFixed(2) : "price unknown"}</span></div>`).join("");
+    $("#dbList").innerHTML = "";
+    $("#dbQueueNote").textContent = "";
+    dbBin = null;
+    $("#drawerbox").classList.add("on");
+  });
+}
+
+async function loadItemPhotos(box, id){
+  const strip = box.querySelector('[data-shots]');
+  if(!strip) return;
+  const p = await j("/api/item_photos?item_id=" + encodeURIComponent(id));
+  if(p.error) return;
+  if(!p.count){ strip.innerHTML = '<span class="hint">no photos</span>'; return; }
+  strip.innerHTML = p.photos.map(x =>
+    `<div class="dshot" data-pid="${x.id}"><img src="${x.url}" loading="lazy">
+       <button class="x" title="remove">×</button></div>`).join("");
+  strip.querySelectorAll(".dshot").forEach(el => {
+    el.querySelector(".x").onclick = async (ev)=>{
+      ev.stopPropagation();
+      if(!confirm("Remove this photo?")) return;
+      const r = await j("/api/photo_delete", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({photo_id: el.dataset.pid})});
+      if(r.ok){ toast("Photo removed"); loadItemPhotos(box, id); }
+      else toast(r.error || "could not remove it", true);
+    };
+  });
+}
+
+// ── live updates ─────────────────────────────────────────────────────────────
+// Poll a cheap change-token; refresh only when it moves. Two devices editing the same
+// inventory (phone at the bench, iPad on the desk) stay in step within a couple of
+// seconds. Backs off when the tab is hidden so it costs nothing in a pocket.
+// "set" is the default: at a bench you are usually counting what is in front of you.
+// It resets after every stow so an add never silently carries into the next item.
+let stowMode = "set";
+// null until the operator says what the typed quantity MEANS for a drawer that already
+// holds this part. Kept separate from stowMode so "never asked" and "chose set" are
+// distinguishable -- defaulting them to the same thing is what hid the ambiguity.
+let qtyMeaning = null;
+// WHICH drawer already holds this part, so the save guard can tell 'topping up a
+// known drawer' (ambiguous) from 'a fresh drawer' (not). Used but never declared in
+// my first pass -- a ReferenceError on every save, which a syntax check cannot see.
+let stowExisting = false, stowExistingBin = null;
+// The scanned code is a part already in the system: keep its name, never "refine" it.
+let stowExistingItem = false, lastLookupCode = "";
+function markMode(){
+  const a = $("#mAdd"), s = $("#mSet");
+  if(a) a.style.borderColor = stowMode === "add" ? "var(--good)" : "var(--rule)";
+  if(s) s.style.borderColor = stowMode === "set" ? "var(--good)" : "var(--rule)";
+}
+
+let pulse = null;
+async function tick(){
+  try{
+    const p = await j("/api/pulse");
+    if(p && p.v && p.v !== pulse){
+      const first = pulse === null;
+      pulse = p.v;
+      if(!first){
+        loadStats(); loadRecent(); loadBins();
+        // ...and the view actually on screen. The poll used to refresh only the header,
+        // the recent list and the bin dropdown, so stowing a part left the WALL showing
+        // a stale map -- the drawer you just filled still read empty until you tapped a
+        // cabinet. A live update that skips the screen you are looking at is not live.
+        if(curView === "wall"){
+          wallMap(wallCab); refreshQueueCount(); loadCapacity();
+        } else if(curView === "browse"){
+          loadItems($("#bq").value.trim());
+        }
+      }
+    }
+  }catch(e){ /* server restarting — next tick picks it up */ }
+  setTimeout(tick, document.hidden ? 15000 : 2500);
+}
+
+// Where-used: the reverse of a BOM. Projects already render as tags above; this block
+// adds the BOMs and shop products that list the part. "Used by nothing yet" is an honest
+// answer, shown plainly rather than left blank.
+// "Bought this before?" — offer likely past purchases so a stocked part gets linked to
+// its order with one tap, instead of the operator hunting for it. Linking writes the
+// barcode alias too (server side), so the next scan of this part resolves. Never
+// auto-links: a wrong link attaches a price and date to the wrong object.
+async function loadSuggestions(box, id, name){
+  const slot = box.querySelector(".suggestlink");
+  if(!slot || !name) return;
+  const d = await j("/api/suggest_purchase?text=" + encodeURIComponent(name));
+  if(!d || d.error || !d.count){ return; }
+  slot.innerHTML =
+    `<div class="k" style="font-size:10.5px;color:var(--muted);text-transform:uppercase;
+       letter-spacing:.04em;margin-top:10px">Bought this before?</div>` +
+    d.suggestions.map(s => `<div class="sug" data-line="${s.line_id}">
+      <div class="sug-t">${esc(s.description || "")}</div>
+      <div class="sug-m">${s.order_date || "date unknown"}${
+        s.unit_price != null ? " · $" + Number(s.unit_price).toFixed(2) : ""} · ${esc(s.vendor || "")}
+        · ${Math.round(s.score*100)}% match</div>
+      <button class="ghost sug-link" data-line="${s.line_id}">Link</button>
+    </div>`).join("");
+  slot.querySelectorAll(".sug-link").forEach(b => b.onclick = async (ev)=>{
+    ev.stopPropagation();
+    b.disabled = true;
+    const r = await j("/api/link_purchase", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({line_id: Number(b.dataset.line), item_id: id})});
+    if(r && r.ok){
+      toast("Linked · this part now has " + r.purchase_history_lines + " purchase(s)" +
+            (r.learned_barcode ? " · barcode learned" : ""));
+      box.dataset.loaded = "0"; loadDetail(box.closest(".it") || box.parentElement, id);
+    }else{ b.disabled = false; toast((r && r.error) || "could not link", true); }
+  });
+}
+
+async function loadWhereUsed(box, id){
+  const slot = box.querySelector(".usedin");
+  if(!slot) return;
+  const d = await j("/api/where_used?id=" + encodeURIComponent(id));
+  if(!d || d.error || !d.found) return;
+  const linked = d.boms || [], bympn = d.boms_by_mpn || [], prods = d.products || [];
+  if(!linked.length && !bympn.length && !prods.length){
+    slot.innerHTML = `<div class="hint" style="margin-top:8px">Not used in any BOM or product
+      yet${d.bom_match_note ? " · " + esc(d.bom_match_note) : ""}</div>`;
+    return;
+  }
+  let h = `<div class="k" style="font-size:10.5px;color:var(--muted);text-transform:uppercase;
+      letter-spacing:.04em;margin-top:10px">Used in</div>`;
+  h += linked.map(b => `<div class="hint">BOM · ${esc(b.project || b.source || String(b.bom_id))} ·
+      ${b.qty_per_unit} per unit${b.designators ? " (" + esc(b.designators) + ")" : ""}</div>`).join("");
+  h += bympn.map(b => `<div class="hint">BOM · ${esc(b.project || b.source || String(b.bom_id))} ·
+      ${b.qty_per_unit} per unit · <span style="color:var(--flesh-soft)">by MPN, not linked</span></div>`).join("");
+  h += prods.map(p => `<div class="hint">Product · ${esc((p.shopify_store ? p.shopify_store + "/" : "") + p.shopify_product_id)} ·
+      ${p.qty_per_unit} per unit</div>`).join("");
+  if(d.bom_match_note) h += `<div class="hint" style="color:var(--flesh-soft);margin-top:4px">${esc(d.bom_match_note)}</div>`;
+  slot.innerHTML = h;
+}
+
+// Low-stock alerts. A reorder point only exists for a part with real consumption history,
+// so an empty banner means "nothing has crossed a learned threshold", not "not checked".
+async function loadLowStock(){
+  const el = document.getElementById("lowstock");
+  if(!el) return;
+  const d = await j("/api/low_stock");
+  if(!d || d.error || !d.count){ el.style.display = "none"; return; }
+  el.style.display = "";
+  // Two thresholds, never blended: the operator's own minimum, and a point learned from
+  // recorded use. Each line says which one fired.
+  el.innerHTML = `<label style="color:var(--flesh-soft)">Low stock — time to reorder</label>` +
+    (d.items || []).map(i => `<div class="hint ls-row" data-id="${esc(i.item_id)}" data-name="${esc(i.name)}"
+      style="cursor:pointer"><b>${esc(i.name)}</b> · ${Math.round(i.qty)} left · ${
+      i.min_keep != null && i.qty <= i.min_keep ? `your warning at ${i.min_keep}` : ""}${
+      i.min_keep != null && i.qty <= i.min_keep && i.reorder_point != null && i.qty <= i.reorder_point ? " · " : ""}${
+      i.reorder_point != null && i.qty <= i.reorder_point ? `learned reorder point ${i.reorder_point}` : ""}${
+      i.class ? " · " + esc(i.class) : ""}</div>`).join("");
+  el.querySelectorAll(".ls-row").forEach(r => r.onclick = ()=> openPart(r.dataset.id, r.dataset.name));
+}
+
+// Category filter chips on the Parts tab. Uncategorised is its own chip, never hidden, so
+// the pile still needing a category is always one tap away.
+async function loadCategories(){
+  const wrap = document.getElementById("catChips");
+  if(!wrap) return;
+  const d = await j("/api/categories");
+  if(!d || d.error || (!d.count && !d.uncategorised)){ wrap.innerHTML = ""; return; }
+  let chips = `<button data-cat="" class="${browseCat === "" ? "on" : ""}">All</button>`;
+  chips += (d.categories || []).map(c =>
+    `<button data-cat="${esc(c.category)}" class="${browseCat === c.category ? "on" : ""}">${esc(c.category)} · ${c.count}</button>`).join("");
+  if(d.uncategorised)
+    chips += `<button data-cat="__uncat__" class="${browseCat === "__uncat__" ? "on" : ""}">Uncategorised · ${d.uncategorised}</button>`;
+  wrap.innerHTML = chips;
+  wrap.querySelectorAll("button").forEach(b => b.onclick = ()=>{
+    browseCat = b.dataset.cat; loadCategories(); loadItems($("#bq").value.trim());
+  });
+}
+
+// Whole-inventory value, shown on the Parts tab. Only stock with a real linked price is
+// in the number; unpriced and never-counted stock are named as counts, never guessed in.
+async function loadValue(){
+  const el = document.getElementById("valCard");
+  if(!el) return;
+  const d = await j("/api/value");
+  if(!d || d.error){ el.style.display = "none"; return; }
+  el.style.display = "";
+  const unconf = d.stock_items_unconfirmed || 0;
+  el.innerHTML = `<label>Inventory value</label>
+    <div style="font-size:26px;font-weight:700;margin:2px 0 4px">${money(d.stock_value)}</div>
+    <p class="hint">${d.priced_items} priced · ${d.stock_items_unpriced} confirmed with no
+      price${unconf ? " · " + unconf + " identity unconfirmed" : ""} · ${d.items_uncounted}
+      never counted. Only confirmed, priced stock is in the total — nothing is guessed.</p>`;
+}
+
+// Point the export links at the download endpoints. The token rides as ?k= so the
+// download works whether or not the cookie is present, and target=_blank hands it to the
+// browser so a home-screen PWA does not try to render a zip inside itself.
+(function(){
+  // The token must ride in the URL so the download survives a home-screen PWA handing the
+  // link to Safari, which has a SEPARATE cookie jar — the cookie does not travel, so an
+  // empty ?k= would 401. Fall back to reading the cookie when localStorage is empty.
+  function exportTok(){
+    if(TOK) return TOK;
+    try{ const m = document.cookie.match(/(?:^|;\s*)ck_tok=([^;]+)/);
+         return m ? decodeURIComponent(m[1]) : ""; }catch(e){ return ""; }
+  }
+  const q = exportTok() ? ("?k=" + encodeURIComponent(exportTok())) : "";
+  const a = document.getElementById("expCsv"); if(a) a.href = "/api/export.csv" + q;
+  const z = document.getElementById("expZip"); if(z) z.href = "/api/export" + q;
+})();
+(function(){
+  const b = document.getElementById("recalcBtn");
+  if(!b) return;
+  b.onclick = async ()=>{
+    b.disabled = true; const label = b.textContent; b.textContent = "↻ recomputing…";
+    try{
+      const d = await j("/api/rebuild_usage", {method:"POST",
+        headers:{"Content-Type":"application/json"}, body:"{}"});
+      if(d && d.ok){ toast(`Reorder points set for ${d.reorder_points_set} part(s)`); loadLowStock(); }
+      else toast((d && d.error) || "could not recompute", true);
+    }catch(e){
+      toast("could not reach the server — try again", true);
+    }finally{
+      // finally, so a thrown fetch or a non-JSON 500 never leaves the button stuck disabled
+      b.disabled = false; b.textContent = label;
+    }
+  };
+})();
+// Auto-print defaults ON — a label with nothing to print it is a drawer you can't find.
+// Only an explicit "off" (stored "0") turns it off; first-ever load is on. This is the
+// user's standing PREFERENCE; the add-to-existing-bin flow overrides it per-stow.
+function autoPrintPref(){ try{ const v = localStorage.getItem("ck_autoprint"); return v === null ? true : v === "1"; }catch(e){ return true; } }
+$("#autoPrint").checked = autoPrintPref();
+$("#autoPrint").onchange = ()=>{
+  try{ localStorage.setItem("ck_autoprint", $("#autoPrint").checked ? "1" : "0"); }catch(e){}
+  toast($("#autoPrint").checked ? "Labels will print on stow" : "Auto-print off");
+};
+
+loadBins(); loadStats(); loadRecent(); tick();
+
+// Scanned a bin label? Open the wall on that drawer instead of the stow screen. This is
+// the whole point of putting a URL on the label: point the camera at a drawer and the
+// app shows you what is in it and lets you fill it.
+function openBinRef(b){
+    showView("wall");
+    setTimeout(async ()=>{
+      // Ask what this is. A CABINET tag should show the cabinet; only a DRAWER tag should
+      // open a drawer sheet. Inferring it from the id fails on S1-A, which has a dash and
+      // is a container, so the server answers instead.
+      let info = {};
+      try { info = await j("/api/drawer?id=" + encodeURIComponent(b)) || {}; } catch(e){}
+      wallCab = info.is_container ? b : b.split("-")[0];
+      wallMap(wallCab);
+      if(info.is_container){
+        toast(`${b} · ${info.label || ""}`.trim());
+      } else {
+        openDrawer(b);
+      }
+    }, 250);
+}
+(function(){
+  const b = new URLSearchParams(location.search).get("bin");
+  if(b) openBinRef(b); else codeEl.focus();
+})();
+</script>
+</body>
+</html>
