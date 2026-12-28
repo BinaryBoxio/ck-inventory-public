@@ -2519,7 +2519,7 @@ async function openDrawer(bin, fromStow){
 }
 
 // Dividers and labels, at the bottom of a drawer's sheet. A divided drawer can carry one
-// tag for the whole drawer ("Front: ... / Back: ...") or a tag for each part.
+// tag for the whole drawer ("F: ... / B: ...") or a tag for each part.
 function dividerBox(d){
   const parts = d.compartments || [];
   if(parts.length) return `<div class="divbox"><span>Dividers: ${parts.map(p => esc(p.name)).join(", ")}</span>

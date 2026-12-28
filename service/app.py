@@ -2302,6 +2302,7 @@ def api_print(body):
     parts = [] if is_cabinet else _compartments(c, ref)
 
     hint = row["contents_hint"]
+    title = None     # the big top line, when it should say more than the id
     omitted = []
     if is_cabinet and not hint:
         # What the UNIT is. Its parts live in its drawers, so the contents query below
@@ -2330,15 +2331,16 @@ def api_print(body):
             hint = label if (already or len(label) + len(extra) > 22) else label + extra
     elif not hint and parts:
         # A divided drawer, one tag for all of it: each compartment that holds something
-        # says so, "Front: ... / Back: ...". A compartment's own tag (print it by its id,
-        # e.g. C8-32-B) names only what is in that compartment.
+        # says so by its letter, "F: ... / B: ..." (or "2: ..." for sections). Letters, not
+        # "Back:": a small line holds ~13 characters, and "Back: SunnySky" pushed the part
+        # number off the tag. A compartment's own tag (print it by its id, e.g. C8-32-B)
+        # says "C8-32 BACK" in its big line and names only what is in that compartment.
         found = []
         for p in parts + [{"id": ref, "name": "rest", "code": ""}]:
             n = c.execute("""SELECT i.name FROM stock s JOIN items i ON i.id=s.item_id
                              WHERE s.bin_id=? ORDER BY s.qty DESC""", (p["id"],)).fetchall()
             if n:
-                tag = p["code"] if p["code"].isdigit() else p["name"].capitalize()
-                found.append((tag, [r["name"] for r in n]))
+                found.append((p["code"] or "rest", [r["name"] for r in n]))
         lim = 24 if len(found) > 1 else 40
         bits = []
         for tag, names in found[:2]:
@@ -2349,12 +2351,26 @@ def api_print(body):
             if short != first:
                 omitted.append("shortened: " + first)
             if len(names) > 1:
-                omitted.append(f"{len(names) - 1} more in {tag.lower()} ({'; '.join(names[1:])})")
+                omitted.append(f"{len(names) - 1} more in {tag} ({'; '.join(names[1:])})")
         for tag, names in found[2:]:
             omitted.append(f"{tag}: {'; '.join(names)}")
-        hint = " / ".join(bits) or "empty · dividers: " + ", ".join(p["name"] for p in parts)
+        # One line per part when two hold something (the renderer reads "\n" as a hard
+        # break); one part gets both lines.
+        hint = "\n".join(bits) or "empty · dividers: " + ", ".join(p["name"] for p in parts)
     elif not hint:
         # A drawer: label it with what is actually inside it right now.
+        #
+        # A compartment's own tag says WHICH part it is in its big top line -- "C8-32
+        # BACK" -- or it reads exactly like the drawer's tag with "-B" on the end
+        # (operator, 2026-12-27: "it should be front and back with the actual part").
+        # Not "Back:" in the small lines: those hold ~13 characters each, and "Back:"
+        # pushed the part number off the tag. The QR still carries the compartment's id.
+        if row["size_class"] == COMPARTMENT and row["parent_bin_id"]:
+            me = [p for p in _compartments(c, row["parent_bin_id"]) if p["id"] == ref]
+            if me:
+                code = me[0]["code"]
+                title = "%s %s" % (row["parent_bin_id"],
+                                   "#" + code if code.isdigit() else me[0]["name"].upper())
         names = [r["name"] for r in c.execute(
             """SELECT i.name FROM stock s JOIN items i ON i.id=s.item_id
                WHERE s.bin_id=? ORDER BY s.qty DESC""", (ref,)).fetchall()]
@@ -2369,6 +2385,8 @@ def api_print(body):
         # One part gets both lines of the tag; two parts share them.
         lim = 28 if len(names) > 1 else 44
         hint = " / ".join(_short(n, lim) for n in names[:2]) if names else None
+        if title and not hint:
+            hint = "empty"
         # The tag holds two names of up to 28 characters. That limit is fine; hiding it
         # is not -- a drawer of three parts printed as if it held two, and the reply said
         # nothing was clipped. Say what was left off, into the same field the UI reports.
@@ -2380,7 +2398,7 @@ def api_print(body):
     sys.path.insert(0, str(HERE))
     try:
         import zebra_labels as Z
-        img = Z.render(ref, hint, body.get("size") or Z.DEFAULT_SIZE)
+        img = Z.render(ref, hint, body.get("size") or Z.DEFAULT_SIZE, title=title)
         payload = Z.to_zpl(img) if (body.get("lang") or "zpl") == "zpl" else Z.to_epl(img)
         # What did not make it onto the tag: the renderer's overflow plus anything this
         # function left out before the renderer ever saw it. None only when nothing was.
@@ -2396,7 +2414,7 @@ def api_print(body):
     # printing one; two came off the roll proving this endpoint worked. A preview is the
     # cheap half and there was no way to ask for it.
     if body.get("dry_run"):
-        return {"ok": True, "bin": ref, "hint": hint, "bytes": len(payload),
+        return {"ok": True, "bin": ref, "title": title or ref, "hint": hint, "bytes": len(payload),
                 "kind": "cabinet" if is_cabinet else "drawer",
                 "clipped": clipped,
                 "dry_run": True, "sent_to": None,
@@ -2421,7 +2439,7 @@ def api_print(body):
                  VALUES (?, 'label_print', ?, ?, ?)""",
               (now(), ref, actor_of(body), f"{len(payload)}B -> {host}:{port}"))
     c.commit()
-    return {"ok": True, "bin": ref, "hint": hint, "bytes": len(payload),
+    return {"ok": True, "bin": ref, "title": title or ref, "hint": hint, "bytes": len(payload),
             "kind": "cabinet" if is_cabinet else "drawer",
             # What the renderer had to drop to make it fit. The UI reports this; without
             # it being returned, that message could never fire and the tag would go to

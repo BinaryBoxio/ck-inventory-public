@@ -49,8 +49,13 @@ def _font(paths, px):
     return ImageFont.load_default()
 
 
-def render(drawer, hint, size=DEFAULT_SIZE):
-    """1-bit label bitmap. Width is a multiple of 8 so the raster packs cleanly."""
+def render(drawer, hint, size=DEFAULT_SIZE, title=None):
+    """1-bit label bitmap. Width is a multiple of 8 so the raster packs cleanly.
+
+    title: what the big top line says, when it should not be the bare id -- a drawer's
+    compartment prints "C8-32 BACK" there (the QR still carries "C8-32-B"), because the
+    two small lines under it are all the room the part's name gets."""
+    shown = title or drawer
     win, hin = SIZES[size]
     W = (int(win * DPI) // 8) * 8
     H = int(hin * DPI)
@@ -102,8 +107,8 @@ def render(drawer, hint, size=DEFAULT_SIZE):
             f = _font(paths, s)
         return f
 
-    fa = fit(FONTS, drawer, int(H * 0.30))
-    ah = fa.getbbox(drawer)[3]
+    fa = fit(FONTS, shown, int(H * 0.30))
+    ah = fa.getbbox(shown)[3]
 
     lines = []
     if hint:
@@ -114,37 +119,48 @@ def render(drawer, hint, size=DEFAULT_SIZE):
         # drawn anyway and simply ran off the edge of the tag -- cut, and never counted as
         # dropped. Break it by characters so the overflow wraps, and anything past two
         # lines is reported below like any other dropped text.
-        words = []
-        for w in hint.split():
-            while fh.getbbox(w)[2] > avail and len(w) > 1:
-                k = len(w) - 1
-                while k > 1 and fh.getbbox(w[:k])[2] > avail:
-                    k -= 1
-                words.append(w[:k]); w = w[k:]
-            words.append(w)
-        line = ""
-        for w in words:
-            t = (line + " " + w).strip()
-            if fh.getbbox(t)[2] > avail and line:
-                lines.append(line); line = w
-            else:
-                line = t
-        lines.append(line)
+        def wrap(text):
+            words = []
+            for w in text.split():
+                while fh.getbbox(w)[2] > avail and len(w) > 1:
+                    k = len(w) - 1
+                    while k > 1 and fh.getbbox(w[:k])[2] > avail:
+                        k -= 1
+                    words.append(w[:k]); w = w[k:]
+                words.append(w)
+            out, line = [], ""
+            for w in words:
+                t = (line + " " + w).strip()
+                if fh.getbbox(t)[2] > avail and line:
+                    out.append(line); line = w
+                else:
+                    line = t
+            out.append(line)
+            return out
+        # A "\n" in the hint means ONE LINE EACH: a divided drawer's "F: ...\nB: ..." must
+        # not wrap the front's words onto the back's line and push the back off the tag.
+        dropped = []
+        if "\n" in hint:
+            for seg in [s for s in hint.split("\n") if s.strip()]:
+                got = wrap(seg)
+                lines.append(got[0]); dropped += got[1:]
+        else:
+            lines = wrap(hint)
         # Two lines is the space this label has. Dropping the rest is acceptable;
         # dropping it SILENTLY is not -- that is how a tag goes to the roll saying
         # something other than what it was handed.
-        dropped = lines[2:]
+        dropped = lines[2:] + dropped
         lines = lines[:2]
         lh = fh.getbbox("Ag")[3] + 2
         block = ah + 4 + lh * len(lines)
         y = max(pad, (H - block) // 2)
-        d.text((x, y), drawer, font=fa, fill=0)
+        d.text((x, y), shown, font=fa, fill=0)
         y += ah + 4
         for ln in lines:
             d.text((x, y), ln, font=fh, fill=0)
             y += lh
     else:
-        d.text((x, (H - ah) // 2 - 2), drawer, font=fa, fill=0)
+        d.text((x, (H - ah) // 2 - 2), shown, font=fa, fill=0)
         dropped = []
     # Carried on the image so send()/the API can tell the operator the tag is not the
     # whole string. PIL images take arbitrary attributes; this costs nothing.

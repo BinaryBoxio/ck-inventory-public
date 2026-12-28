@@ -188,10 +188,14 @@ def main():
               and d["items"][0].get("compartment") == "back" and not d.get("is_container"), d)
         r = call("/api/print", {"bin": "C1-31", "dry_run": True})
         check("one label for the divided drawer names the part",
-              r.get("ok") and (r.get("hint") or "").startswith("Back: Brushless"), r)
+              r.get("ok") and (r.get("hint") or "").startswith("B: Brushless"), r)
         r = call("/api/print", {"bin": "C1-31-B", "dry_run": True})
-        check("a label for the back compartment alone",
-              r.get("ok") and (r.get("hint") or "").startswith("Brushless"), r)
+        check("a label for the back compartment alone says BACK over the part",
+              r.get("ok") and r.get("title") == "C1-31 BACK"
+              and (r.get("hint") or "").startswith("Brushless"), r)
+        r = call("/api/print", {"bin": "C1-31-F", "dry_run": True})
+        check("a label for the empty front says FRONT, empty",
+              r.get("ok") and r.get("title") == "C1-31 FRONT" and r.get("hint") == "empty", r)
         r = call("/api/move", {"item_id": motor, "from": "C1-31-B", "to": "C1-31-F"})
         check("moved front", r.get("ok") and r.get("from") == "C1-31-B", r)
         r = call("/api/divide", {"drawer": "C1-31", "split": "none"})
