@@ -1008,7 +1008,7 @@ def inv__suggest_purchase(text, limit=3, floor=0.6):
         return {"query": text, "count": 0, "floor": floor, "suggestions": []}
     rows = con.execute(
         """SELECT l.id, l.mpn_text, l.qty, l.pack_qty, l.unit_cost, l.code, l.code_kind,
-                  o.order_date, o.source, o.vendor_raw, o.order_no
+                  l.is_assortment, o.order_date, o.source, o.vendor_raw, o.order_no
              FROM order_lines l JOIN orders o ON o.id = l.order_id
             WHERE o.checked_out = 1 AND l.item_id IS NULL
               AND (l.line_state IS NULL OR l.line_state <> 'cancelled')""").fetchall()
@@ -1035,6 +1035,7 @@ def inv__suggest_purchase(text, limit=3, floor=0.6):
                 # honest answer, never a total divided into an invented per-item price.
                 "unit_price": r["unit_cost"],
                 "pack_qty": r["pack_qty"],
+                **pieces_of(r["mpn_text"], r["qty"], r["pack_qty"], r["is_assortment"]),
             } for sc, r in scored[:limit]]}
 
 
@@ -1063,7 +1064,7 @@ def inv__recent_purchases(text=None, days=45, limit=8):
     since = (_d.date.today() - _d.timedelta(days=days)).isoformat()
     rows = con.execute(
         """SELECT l.id, l.mpn_text, l.qty, l.pack_qty, l.unit_cost, l.code, l.code_kind,
-                  o.order_date, o.order_no, o.vendor_raw, o.source
+                  l.is_assortment, o.order_date, o.order_no, o.vendor_raw, o.source
              FROM order_lines l JOIN orders o ON o.id = l.order_id
             WHERE o.checked_out = 1 AND o.source = 'amazon' AND l.item_id IS NULL
               AND (l.line_state IS NULL OR l.line_state <> 'cancelled')
@@ -1091,7 +1092,62 @@ def inv__recent_purchases(text=None, days=45, limit=8):
                 "status": st or None, "match": round(sc, 2) if want else None,
                 "asin": r["code"] if (r["code_kind"] or "").endswith("asin") else None,
                 "unit_price": r["unit_cost"], "qty": r["qty"], "pack_qty": r["pack_qty"],
+                **pieces_of(r["mpn_text"], r["qty"], r["pack_qty"], r["is_assortment"]),
             } for sc, _, _, _, r, st in out[:limit]]}
+
+
+# HOW MANY PIECES A PURCHASE PUT IN YOUR HAND. The stow form used to start every count at 1
+# and leave the arithmetic to the operator, while the order it was about to be linked to
+# already said "2 of a 10 pack". One rule, used by every surface that offers a purchase.
+#
+# pack_qty on the line wins when the importer captured one. The daily Amazon pull does not
+# (measured 2026-12-28: the newest lines all carry 1 under titles reading "22pcs",
+# "5-Pack", "100 Pieces"), so the title is read for it. It is read narrowly: a number
+# only counts when a pack word follows it, a mixed kit is never multiplied out (758 screws
+# in eight sizes are not 758 of one part), and two different counts in one title are not
+# guessed between. Every answer says where the number came from; it is a starting value
+# for an editable box, never a measurement.
+_PACK_AFTER = r"(?<![\w.])(\d{1,5})\s*-?\s*(?:pcs?|pieces?|packs?|pk|count|ct)\b"
+_PACK_BEFORE = r"\b(?:pack|set|box|bag|lot) of (\d{1,5})\b"
+_PACK_MIXED = r"\b(?:assort\w*|kits?|types?|sizes?|values?|variety)\b"
+
+
+def pieces_of(title, qty, pack_qty=1, is_assortment=False):
+    """-> {"pieces": whole number or None, "pieces_from": how it was worked out}."""
+    import re
+    try:
+        ordered = float(qty)
+    except (TypeError, ValueError):
+        ordered = 0
+    if ordered <= 0 or ordered != int(ordered):
+        return {"pieces": None, "pieces_from": "the order does not say how many"}
+    ordered = int(ordered)
+    t = (title or "").lower()
+    try:
+        pack = float(pack_qty or 1)
+    except (TypeError, ValueError):
+        pack = 1
+    if is_assortment or re.search(_PACK_MIXED, t):
+        return {"pieces": ordered,
+                "pieces_from": "from the order: %d bought, a mixed kit so not multiplied out"
+                               % ordered}
+    if pack > 1 and pack == int(pack):
+        return {"pieces": ordered * int(pack),
+                "pieces_from": "from the order: %d bought x %d in a pack"
+                               % (ordered, int(pack))}
+    found = {int(n) for n in re.findall(_PACK_AFTER, t) + re.findall(_PACK_BEFORE, t)}
+    found = {n for n in found if 2 <= n <= 10000}
+    if len(found) == 1:
+        n = found.pop()
+        return {"pieces": ordered * n,
+                "pieces_from": "from the order: %d bought x %d in a pack (from the title)"
+                               % (ordered, n)}
+    if len(found) > 1:
+        return {"pieces": ordered,
+                "pieces_from": "from the order: %d bought; the title gives more than one "
+                               "count (%s), not guessed"
+                               % (ordered, ", ".join(str(n) for n in sorted(found)))}
+    return {"pieces": ordered, "pieces_from": "from the order: %d bought" % ordered}
 
 
 def _neg(s):

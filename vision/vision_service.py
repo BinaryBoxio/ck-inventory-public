@@ -61,13 +61,19 @@ PROMPT = (
     "You are identifying a workshop part from a photo for a parts inventory. Reply with ONLY "
     'compact JSON: {"candidate":"<the name, per the NAME RULES below>",'
     '"confidence":<0..1>,"reasoning":"<12 words max, cite the marking or package>",'
-    '"text_seen":["<every legible string, verbatim>"]}. '
+    '"text_seen":["<every legible string, verbatim>"],'
+    '"quantity":{"count":<whole number or null>,"text":"<the printed words it came from>"}}. '
     "READ ANY TEXT IN THE IMAGE FIRST. Bag labels, printed part numbers, silkscreen, "
     "manufacturer names, values and package codes. Copy them into text_seen EXACTLY as "
     "printed - do not translate, expand, correct or interpret them, and do not invent text "
     "you cannot actually read. Use [] if there is genuinely no legible text. "
     "Then let that text drive the candidate: a label that says what the part is beats any "
     "inference from its shape. "
+    "QUANTITY: only when the label PRINTS how many pieces are in this package, such as "
+    "'Qty: 5', '10 PCS', 'Pack of 25' or '100 ct', put that number in quantity.count and "
+    "copy those printed words into quantity.text. Never count the objects in the picture, "
+    "and never use a part number, a value (10K, 5V, 100mm), a size, a date or a barcode "
+    "number. If no piece count is printed, quantity.count is null. "
     "If you cannot tell, use confidence 0.2 and say what is ambiguous. Prefer the package "
     "and any printed marking over guessing a function. " + NAME_RULE
 )
@@ -116,6 +122,36 @@ def sniff(raw: bytes) -> str:
     raise Upstream("payload is not a recognisable image (jpeg/png/webp/tiff)")
 
 
+# THE COUNT PRINTED ON THE LABEL. The model reads "10 PCS" off a bag as easily as the part
+# number, and the stow form was still starting at 1. It is taken only when the model also
+# hands back the printed words, those words contain the same number standing alone, and a
+# quantity word sits with it. That is what separates "Qty: 5" from 10K, 5V, 100mm and
+# M3x10, which a model asked for "a quantity" will happily offer. Anything else is None: an
+# absent count leaves the box alone, a wrong one fills a drawer with a number nobody typed.
+_QTY_WORD = r"(?:qty|quantity|pcs?|pieces?|packs?|pk|count|ct|units?|ea|each)"
+
+
+def label_qty(got):
+    """-> (count, printed words) or (None, "")."""
+    import re
+    q = got.get("quantity") if isinstance(got, dict) else None
+    if not isinstance(q, dict):
+        return None, ""
+    n, words = q.get("count"), q.get("text")
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or n != int(n):
+        return None, ""
+    n = int(n)
+    if not (1 <= n <= 100000) or not isinstance(words, str) or not words.strip():
+        return None, ""
+    words = " ".join(words.split())[:60]
+    low = words.lower().replace(",", "")
+    num = r"(?<![\w.])%d(?!\d|\.\d)" % n
+    if not re.search(num + r"\s*-?\s*" + _QTY_WORD + r"\b", low) and \
+       not re.search(r"\b" + _QTY_WORD + r"\b\W{0,3}(?:of\s+)?" + num, low):
+        return None, ""
+    return n, words
+
+
 def identify(image_b64: str) -> dict:
     if not configured():
         raise Upstream("no AI is configured for this service")
@@ -158,8 +194,11 @@ def identify(image_b64: str) -> dict:
         seen = [seen]
     seen = [str(x).strip()[:120] for x in seen
             if isinstance(x, (str, int, float)) and str(x).strip()][:12]
+    qty, qty_text = label_qty(got)
     return {
         "text_seen":  seen,
+        "quantity":   qty,            # printed on the label, or None; never counted by eye
+        "quantity_text": qty_text,
         "candidate":  name[:200],
         "confidence": round(max(0.0, min(MAX_CONF, conf)), 3),
         "reasoning":  str(got.get("reasoning") or "").strip()[:300],

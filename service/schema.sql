@@ -406,3 +406,17 @@ CREATE TABLE staging_records (
 );
 CREATE INDEX idx_staging_triage ON staging_records(triage_state, source);
 CREATE INDEX idx_staging_dedupe ON staging_records(mpn, order_no);
+
+-- Places: a map of the real space (room, wall, shelf unit) with the cabinets pinned where
+-- they stand and labelled areas. Positions are fractions of the picture (0..1).
+CREATE TABLE IF NOT EXISTS places (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'room',
+  aspect REAL NOT NULL DEFAULT 1.5, span_m REAL, image TEXT,
+  created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS place_pins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  place_id TEXT NOT NULL REFERENCES places(id),
+  kind TEXT NOT NULL, ref TEXT, label TEXT, color TEXT,
+  x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS place_pins_place ON place_pins(place_id);
+CREATE INDEX IF NOT EXISTS place_pins_ref ON place_pins(ref);

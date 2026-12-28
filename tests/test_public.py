@@ -207,6 +207,101 @@ def main():
         check("three sections", [p["id"] for p in r.get("compartments", [])] ==
               ["C1-32-1", "C1-32-2", "C1-32-3"], r)
 
+        # Tag-once: an emptied drawer's old tag names what LEFT; a new part there needs a tag.
+        # A fake printer on loopback, so these prints really happen and are remembered.
+        fake = socket.socket(); fake.bind(("127.0.0.1", 0)); fake.listen(8)
+        got = []
+        def _printer():
+            while True:
+                try: s, _ = fake.accept()
+                except OSError: return
+                data = b""
+                while True:
+                    k = s.recv(65536)
+                    if not k: break
+                    data += k
+                got.append(len(data)); s.close()
+        import threading; threading.Thread(target=_printer, daemon=True).start()
+        r = call("/api/settings", {"values": {"printer_host": "127.0.0.1",
+                                              "printer_port": fake.getsockname()[1]}})
+        check("fake printer set", r.get("ok"), r)
+        r = call("/api/stow", {"name": "Lever wire connectors", "bin": "C1-33", "qty": 8})
+        lever = r.get("item_id")
+        check("new drawer: no tag yet", r.get("ok") and r.get("drawer_labelled") is False, r)
+        call("/api/print", {"bin": "C1-33"})
+        r = call("/api/stow", {"name": "Lever wire connectors", "bin": "C1-33", "qty": 2, "mode": "add"})
+        check("topping up a tagged drawer: tag still right", r.get("ok") and r.get("drawer_labelled") is True, r)
+        r = call("/api/move", {"item_id": lever, "from": "C1-33", "to": "C1-34"})
+        r = call("/api/stow", {"name": "Ferrite beads", "bin": "C1-33", "qty": 5})
+        check("emptied drawer, different part: old tag is stale, print",
+              r.get("ok") and r.get("drawer_labelled") is False, r)
+        beads = r.get("item_id")
+        call("/api/print", {"bin": "C1-33"})
+        call("/api/move", {"item_id": beads, "from": "C1-33", "to": "C1-35"})
+        r = call("/api/stow", {"name": "Ferrite beads", "bin": "C1-33", "qty": 5})
+        check("emptied drawer, same part back: its tag is still right",
+              r.get("ok") and r.get("drawer_labelled") is True, r)
+        check("the two tags reached the fake printer", len(got) == 2 and all(got), got)
+        call("/api/settings", {"values": {"printer_host": ""}}); fake.close()
+
+        # Places: a map of the real space, cabinets pinned on it, labelled areas.
+        d = call("/api/places")
+        tops = [l["id"] for l in d.get("locations", [])]
+        check("no maps on a new install, cabinets offered for pinning",
+              d.get("places") == [] and "C1" in tops and len(tops) >= 2, d)
+        other = [x for x in tops if x != "C1"][0]
+        r = call("/api/place", {"action": "save", "name": "  ", "kind": "room"})
+        check("a map needs a name", not r.get("ok"), r)
+        r = call("/api/place", {"action": "save", "name": "Garage", "kind": "room", "aspect": 1.4})
+        garage = r.get("id")
+        check("blank map made", r.get("ok") and r.get("new") and garage and r.get("image_url") is None, r)
+        r = call("/api/place", {"action": "save", "name": "garage", "kind": "wall"})
+        check("same name twice refused", not r.get("ok"), r)
+        r = call("/api/place", {"action": "save", "id": garage, "image": "data:image/png;base64,iVBORw0KGgo="})
+        check("a picture that is not a JPEG is refused", not r.get("ok"), r)
+        r = call("/api/place", {"action": "save", "id": garage, "image": "data:image/jpeg;base64,/9j/2Q==",
+                                "aspect": 1.25, "span_m": 5.0})
+        check("scan picture saved with its real width", r.get("ok") and (r.get("image_url") or "").startswith("/photos/place-"), r)
+        pins = [{"kind": "area", "label": "North wall", "color": "amber", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.3},
+                {"kind": "area", "label": "By the door", "color": "blue", "x": 0.05, "y": 0.05, "w": 0.3, "h": 0.2},
+                {"kind": "cabinet", "ref": "C1", "x": 0.1, "y": 0.08, "w": 0.16, "h": 0.12},
+                {"kind": "cabinet", "ref": other, "x": 0.6, "y": 0.6, "w": 0.16, "h": 0.12}]
+        r = call("/api/place", {"action": "pins", "id": garage, "pins": pins})
+        check("two cabinets and two areas pinned", r.get("ok") and r.get("pins") == 4 and r.get("moved") == [], r)
+        for why, bad in [("a cabinet that does not exist", [dict(pins[2], ref="ZZ9")]),
+                         ("the same cabinet twice", [pins[2], pins[2]]),
+                         ("a pin sticking out of the map", [dict(pins[2], x=0.95)]),
+                         ("an area with no label", [dict(pins[0], label="  ")]),
+                         ("a drawer, not a cabinet", [dict(pins[2], ref="C1-01")]),
+                         ("a position that is not a number", [dict(pins[2], x="left")])]:
+            r = call("/api/place", {"action": "pins", "id": garage, "pins": bad})
+            check("refused: " + why, not r.get("ok") and r.get("error"), r)
+        g = [x for x in call("/api/places")["places"] if x["id"] == garage][0]
+        check("after the refusals the map still holds what was saved",
+              len(g["pins"]) == 4 and g["aspect"] == 1.25 and g["span_m"] == 5.0
+              and [x["kind"] for x in g["pins"]] == ["area", "area", "cabinet", "cabinet"], g)
+        d = call("/api/drawer?id=C1-33")
+        check("a drawer says where it is: the map, and the SMALLEST area its cabinet sits in",
+              d.get("where") == {"place_id": garage, "place": "Garage", "cabinet": "C1", "area": "By the door"}, d.get("where"))
+        d = call("/api/drawer?id=" + other)
+        check("a cabinet outside every area has a place and no area",
+              (d.get("where") or {}).get("place") == "Garage" and d["where"]["area"] is None, d.get("where"))
+        r = call("/api/place", {"action": "save", "name": "Bench shelves", "kind": "shelf", "aspect": 0.8})
+        bench = r.get("id")
+        r = call("/api/place", {"action": "pins", "id": bench, "pins": [dict(pins[2], x=0.4, y=0.4)]})
+        check("pinning a cabinet on another map moves it, and says so",
+              r.get("ok") and r.get("moved") == [{"ref": "C1", "was_in": "Garage"}], r)
+        d = call("/api/places")
+        on = {x["name"]: [n["ref"] for n in x["pins"] if n["kind"] == "cabinet"] for x in d["places"]}
+        check("it is on one map only", on == {"Garage": [other], "Bench shelves": ["C1"]}, on)
+        before = call("/api/stats")
+        r = call("/api/place", {"action": "delete", "id": bench})
+        d = call("/api/drawer?id=C1-33")
+        check("deleting a map removes only the map", r.get("ok") and r.get("pins_removed") == 1
+              and d.get("found") and d.get("where") is None and call("/api/stats") == before, [r, d.get("where")])
+        r = call("/api/place", {"action": "pins", "id": bench, "pins": []})
+        check("a deleted map cannot be written to", not r.get("ok"), r)
+
         # Amazon CSV
         csv_text = ("Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name\n"
                     "Amazon.com,TEST-1001,2026-01-05T10:00:00Z,USD,12.99,B0TESTAAA1,2,Closed,M3 heat-set inserts 100 pcs\n"
@@ -223,6 +318,56 @@ def main():
         rp = call("/api/recent_purchases?days=100000")
         check("imported purchases offered after a scan",
               any("heat-set" in (p.get("description") or "") for p in rp.get("purchases", [])), rp)
+
+        # the count, filled for you: from the order a scan is paired with
+        hs = [p for p in rp.get("purchases", []) if "heat-set" in (p.get("description") or "")]
+        check("a recent purchase carries its piece count: 2 bought x 100 in a pack",
+              hs and hs[0].get("pieces") == 200 and "2 bought x 100" in hs[0].get("pieces_from", ""), hs)
+        pla = [p for p in rp.get("purchases", []) if "PLA" in (p.get("description") or "")]
+        check("a line with no pack size counts what was ordered, no more",
+              pla and pla[0].get("pieces") == 1, pla)
+        lk = call("/api/lookup?code=B0TESTAAA1")
+        check("a scan matched to an order by its code brings the count with it",
+              lk.get("found_in") == "history" and lk.get("line_id") and lk.get("pieces") == 200
+              and "from the order" in lk.get("pieces_from", ""), lk)
+        sg = call("/api/suggest?limit=1&q=" + urllib.request.quote("M3 heat-set inserts"))
+        check("a name match offers the same count",
+              sg.get("suggestions") and sg["suggestions"][0].get("pieces") == 200, sg)
+        sys.path.insert(0, str(tmp / "service"))
+        sys.path.insert(0, str(tmp / "vision"))
+        import tools as _tools, vision_service as _vs
+        po = _tools.pieces_of
+        check("a mixed kit is never multiplied out",
+              po("758PCS M3 Hex Socket Screw Assortment Kit", 1)["pieces"] == 1
+              and po("22pcs Servo Extension Cable 5 Types", 1)["pieces"] == 1)
+        check("two different counts in one title are not guessed between",
+              po("2 Pack 10 Pcs widgets", 3)["pieces"] == 3
+              and "not guessed" in po("2 Pack 10 Pcs widgets", 3)["pieces_from"])
+        check("a part number or a spec is not a pack size",
+              po("CR2032 Pack", 1)["pieces"] == 1 and po("ASA Filament 1.75mm 1KG", 1)["pieces"] == 1
+              and po("PWM Fan 140mm 3000", 3)["pieces"] == 3)
+        check("an order with no usable quantity gives no count, not a 1",
+              po("x", None)["pieces"] is None and po("x", 1.5)["pieces"] is None
+              and po("x", 0)["pieces"] is None)
+        check("a pack size the importer captured is used as it is",
+              po("TP4056", 2, 10)["pieces"] == 20)
+        # ... and from the label in the photo
+        lq = lambda count, text: _vs.label_qty({"quantity": {"count": count, "text": text}})[0]
+        check("a printed count is read: 10 PCS, Qty: 5, Pack of 25, 100pcs, QTY 1,000",
+              [lq(10, "10 PCS"), lq(5, "Qty: 5"), lq(25, "Pack of 25"), lq(100, "100pcs"),
+               lq(1000, "QTY 1,000")] == [10, 5, 25, 100, 1000])
+        check("refused: a value, a voltage or a size offered as a count (10K, 5V 2A, M3x10)",
+              [lq(10, "10K"), lq(5, "5V 2A"), lq(10, "M3x10")] == [None, None, None])
+        check("refused: a count that is not the number in the printed words",
+              lq(10, "100 PCS") is None and lq(10, "Qty: 5") is None)
+        check("refused: no printed words, a string, a fraction, zero, no answer at all",
+              [lq(10, ""), lq("10", "10 pcs"), lq(2.5, "2.5 pcs"), lq(0, "0 pcs"), lq(None, "")]
+              == [None] * 5 and _vs.label_qty({})[0] is None
+              and _vs.label_qty({"quantity": 7})[0] is None)
+        page = (tmp / "service" / "pwa" / "index.html").read_text(encoding="utf-8")
+        check("the stow form has the note under the quantity box and both sources feed it",
+              'id="qtyHint"' in page and page.count('offerQty("order"') == 3
+              and page.count('offerQty("label"') == 2, None)
 
         # requests
         r = call("/api/request", {"kind": "feature", "message": "hi"})
@@ -246,7 +391,8 @@ def main():
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(bad)}/{len(RESULTS)} passed")
     print("NOT MEASURED: a real label printed, a real email sent, a real AI answer "
-          "(photo naming, cabinet reading). Test those from the Settings tab.")
+          "(photo naming, the count read off a label, cabinet reading). Test those from "
+          "the Settings tab.")
     sys.exit(1 if bad else 0)
 
 

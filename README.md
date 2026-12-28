@@ -38,6 +38,11 @@ parts can use it.
 - **Your purchases:** load your Amazon order history once and every purchase becomes
   searchable. When you scan something new, the app suggests "is it one of these?" from
   what you bought recently, and links the part to its price, date and reorder link.
+- **A map of the room:** scan the space with a LiDAR phone (export OBJ, PLY or GLB from
+  a scanning app), or use a photo or a blank grid, then **drag each cabinet to where it
+  stands** and add labelled areas ("North wall", "Under the bench"). A drawer then says
+  which room and which wall, and one tap shows its cabinet on the map. The scan is
+  flattened on your phone; only the picture is saved.
 - **Cabinets, your own:** nothing is built in. **Draw a cabinet** in the designer: give
   its size, add your drawer and bin sizes to a library, and drag them on (they snap to
   the edges and each other; repeat one across a row in a tap). Or start **from a photo
@@ -142,6 +147,8 @@ Copy that folder somewhere else as well.
 
 ```sh
 python tests/test_public.py
+node tests/test_scan.js        # optional: the LiDAR scan reader, needs Node
+node tests/test_qty.js         # optional: the count filled into the stow form
 ```
 
 Starts the app on a fresh, empty copy and checks settings, cabinets, stowing, labels

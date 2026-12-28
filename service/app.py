@@ -119,7 +119,8 @@ def api_lookup(q):
         # Reported as found_in="history", never as stock. A purchase is not a thing on a
         # shelf, and conflating them is the error the pool model exists to prevent.
         pool = c.execute(
-            """SELECT l.id, l.mpn_text, l.qty, l.unit_cost, l.code, l.code_kind,
+            """SELECT l.id, l.mpn_text, l.qty, l.pack_qty, l.is_assortment, l.unit_cost,
+                      l.code, l.code_kind,
                       l.line_state, o.source, o.vendor_raw, o.order_no, o.order_date,
                       o.checked_out
                FROM order_lines l JOIN orders o ON o.id = l.order_id
@@ -138,6 +139,9 @@ def api_lookup(q):
                     "vendor": pool["vendor_raw"] or pool["source"],
                     "order_no": pool["order_no"],
                     "counts_as_bought": bought,
+                    # a starting count for the stow form, only for a real purchase
+                    **(_T.pieces_of(pool["mpn_text"], pool["qty"], pool["pack_qty"],
+                                    pool["is_assortment"]) if bought else {}),
                     "url": url, "url_exact": exact,
                     "note": ("you bought this before — not on a shelf yet"
                              if bought else
@@ -270,20 +274,33 @@ def _stow(c, body):
                     "others": [{"name": r["name"], "qty": r["qty"]} for r in others],
                     "error": f"{binid} already holds {others[0]['name']} -- share the drawer?"}
 
-    # Does this drawer already carry a tag? Measured BEFORE the write: a drawer that ever
-    # had a label printed, or already held anything, has one on it. The phone only
-    # auto-prints for a drawer that has neither; the Print button still prints on demand.
-    # A compartment counts as tagged when its drawer is: the drawer's tag covers it.
+    # Does this drawer already carry a RIGHT tag? Measured BEFORE the write. A drawer that
+    # holds something now has a tag naming it. An EMPTY drawer's old tag names whatever
+    # was in it when that tag printed: right only when that was this same part (refilled),
+    # stale otherwise -- C8-22's tag still said "SunnySky" after the motors moved out, a
+    # lever-nut stow there printed nothing, and the Print button then hit the next drawer
+    # (operator, 2026-12-28). The phone auto-prints when this is false; the Print button
+    # still prints on demand. A compartment counts as tagged when its drawer is.
     tag_bins = [binid]
     if binid:
         pr = c.execute("SELECT parent_bin_id FROM bins WHERE id=? AND size_class=?",
                        (binid, COMPARTMENT)).fetchone()
         if pr:
             tag_bins.append(pr["parent_bin_id"])
-    drawer_labelled = bool(binid) and any(
-        c.execute("SELECT 1 FROM stock WHERE bin_id=? LIMIT 1", (tb,)).fetchone()
-        or c.execute("SELECT 1 FROM events WHERE kind='label_print' AND bin_id=? LIMIT 1",
-                     (tb,)).fetchone() for tb in tag_bins)
+    stowing = existing["id"] if existing else None
+
+    def _tag_fits(tb):
+        if c.execute("SELECT 1 FROM stock WHERE bin_id=? LIMIT 1", (tb,)).fetchone():
+            return True
+        last = c.execute("SELECT id FROM events WHERE kind='label_print' AND bin_id=? "
+                         "ORDER BY id DESC LIMIT 1", (tb,)).fetchone()
+        if not last or not stowing:
+            return False
+        named = c.execute("SELECT item_id FROM events WHERE kind IN ('check_in','move') "
+                          "AND bin_id=? AND id<? ORDER BY id DESC LIMIT 1",
+                          (tb, last["id"])).fetchone()
+        return bool(named) and named["item_id"] == stowing
+    drawer_labelled = bool(binid) and any(_tag_fits(tb) for tb in tag_bins)
 
     if existing:
         iid = existing["id"]
@@ -762,7 +779,9 @@ def api_drawer(q):
             # So a scanned CABINET tag opens the wall instead of an empty drawer sheet.
             # The client must not infer this from the id: "C1" and "S1-A" are both
             # containers and only one of them looks like it.
-            "is_container": kids > 0, "drawers": kids}
+            "is_container": kids > 0, "drawers": kids,
+            # Where it physically is, when its cabinet is pinned on a map of the space.
+            "where": _where(c, b["id"])}
 
 
 def api_locations(q):
@@ -1884,6 +1903,259 @@ def _ident_updates(c, item_id, ident):
 _NAMING_READY = False
 
 
+# ── places: where the cabinets physically are ────────────────────────────────
+# A place is a picture of a real space -- a room seen from above, a wall or a shelf unit
+# seen from the front -- with the cabinets pinned on it where they actually stand, and
+# labelled areas ("North wall", "Under the bench"). The picture comes from a LiDAR scan
+# the phone flattened, a photo, or nothing (a blank grid). Positions are FRACTIONS of the
+# picture (0..1), so a pin stays put on any screen and survives a new backdrop.
+#
+# Nothing here changes where stock is: a pin says where a cabinet stands, never what is
+# in it. A cabinet stands in one place at a time; pinning it somewhere else moves it.
+PLACE_KINDS = ("room", "wall", "shelf")
+PIN_KINDS = ("cabinet", "area")
+PIN_COLORS = ("blue", "green", "amber", "red", "violet", "grey")
+PLACE_IMG_MAX = 6 * 1024 * 1024
+PLACE_PIN_MAX = 300
+
+
+def _places_schema(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS places (
+                   id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'room',
+                   aspect REAL NOT NULL DEFAULT 1.5, span_m REAL, image TEXT,
+                   created_at TEXT, updated_at TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS place_pins (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   place_id TEXT NOT NULL REFERENCES places(id),
+                   kind TEXT NOT NULL, ref TEXT, label TEXT, color TEXT,
+                   x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL)""")
+    c.execute("CREATE INDEX IF NOT EXISTS place_pins_place ON place_pins(place_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS place_pins_ref ON place_pins(ref)")
+
+
+def _root_bin(c, bid):
+    """The top-level location a bin belongs to: its cabinet, tote or shelf unit."""
+    seen = set()
+    while bid and bid not in seen:
+        seen.add(bid)
+        r = c.execute("SELECT parent_bin_id FROM bins WHERE id=?", (bid,)).fetchone()
+        if not r or not r["parent_bin_id"]:
+            return bid if r else None
+        bid = r["parent_bin_id"]
+    return None
+
+
+def _where(c, bid):
+    """Where a bin physically is, if its cabinet is pinned on a place: the place, and the
+    labelled area its pin sits in (the smallest one holding the pin's centre). None when
+    it is not on any map -- never a guess."""
+    root = _root_bin(c, bid)
+    if not root:
+        return None
+    pin = c.execute("""SELECT p.place_id, p.x, p.y, p.w, p.h, pl.name
+                       FROM place_pins p JOIN places pl ON pl.id = p.place_id
+                       WHERE p.kind='cabinet' AND p.ref=?""", (root,)).fetchone()
+    if not pin:
+        return None
+    cx, cy = pin["x"] + pin["w"] / 2, pin["y"] + pin["h"] / 2
+    area = c.execute("""SELECT label FROM place_pins WHERE place_id=? AND kind='area'
+                        AND x<=? AND x+w>=? AND y<=? AND y+h>=? ORDER BY w*h LIMIT 1""",
+                     (pin["place_id"], cx, cx, cy, cy)).fetchone()
+    return {"place_id": pin["place_id"], "place": pin["name"], "cabinet": root,
+            "area": area["label"] if area else None}
+
+
+def api_places(_):
+    c = con()
+    pins = {}
+    tops = {r["id"] for r in c.execute("SELECT id FROM bins WHERE parent_bin_id IS NULL")}
+    for r in c.execute("SELECT * FROM place_pins ORDER BY kind, id"):   # areas under cabinets
+        if r["kind"] == "cabinet" and r["ref"] not in tops:
+            continue      # its cabinet was deleted: not drawn, dropped at the next save
+        pins.setdefault(r["place_id"], []).append(
+            {k: r[k] for k in ("kind", "ref", "label", "color", "x", "y", "w", "h")})
+    places = [{"id": r["id"], "name": r["name"], "kind": r["kind"], "aspect": r["aspect"],
+               "span_m": r["span_m"],
+               "image_url": ("/photos/" + r["image"]) if r["image"] else None,
+               "pins": pins.get(r["id"], [])}
+              for r in c.execute("SELECT * FROM places ORDER BY created_at, id")]
+    placed = {p["ref"]: pl["id"] for pl in places for p in pl["pins"] if p["kind"] == "cabinet"}
+    # What can be pinned: every top-level location (cabinets, carts, totes, shelf units).
+    locs = [{"id": r["id"], "label": r["label"] if r["label"] and r["label"] != r["id"] else None,
+             "drawers": r["n"], "place_id": placed.get(r["id"])}
+            for r in c.execute("""SELECT b.id, b.label,
+                   (SELECT COUNT(*) FROM bins k WHERE k.parent_bin_id=b.id) n
+                   FROM bins b WHERE b.parent_bin_id IS NULL ORDER BY b.id""")]
+    return {"places": places, "locations": locs, "colors": list(PIN_COLORS),
+            "kinds": list(PLACE_KINDS)}
+
+
+def _place_image(pid, data_url, old):
+    """Save a backdrop sent as a JPEG data URL. Returns (filename, error)."""
+    import base64, time as _t
+    m = re.match(r"^data:image/jpeg;base64,(.+)$", data_url or "", re.S)
+    if not m:
+        return None, "the picture must be a JPEG (the app converts scans and photos itself)"
+    try:
+        raw = base64.b64decode(m.group(1), validate=True)
+    except Exception:
+        return None, "the picture did not arrive whole -- try again"
+    if not raw.startswith(b"\xff\xd8"):
+        return None, "that is not a JPEG picture"
+    if len(raw) > PLACE_IMG_MAX:
+        return None, "the picture is too big (6 MB at most)"
+    PHOTOS.mkdir(exist_ok=True)
+    name = "place-%s-%d.jpg" % (pid, int(_t.time()))
+    (PHOTOS / name).write_bytes(raw)
+    if old and old != name:
+        try:
+            (PHOTOS / pathlib.Path(old).name).unlink()
+        except OSError:
+            pass
+    return name, None
+
+
+def _clean_pins(c, pins):
+    """Validate a place's whole pin list. Returns (clean, error): all of it or none."""
+    import math
+    if not isinstance(pins, list):
+        return None, "pins must be a list"
+    if len(pins) > PLACE_PIN_MAX:
+        return None, f"too many things on one map ({PLACE_PIN_MAX} at most)"
+    tops = {r["id"] for r in c.execute("SELECT id FROM bins WHERE parent_bin_id IS NULL")}
+    out, seen = [], set()
+    for n, p in enumerate(pins, 1):
+        if not isinstance(p, dict) or p.get("kind") not in PIN_KINDS:
+            return None, f"item {n}: must be a cabinet or an area"
+        try:
+            x, y, w, h = (float(p.get(k)) for k in ("x", "y", "w", "h"))
+        except (TypeError, ValueError):
+            return None, f"item {n}: position is not a number"
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            return None, f"item {n}: position is not a number"
+        if w < 0.005 or h < 0.005 or x < -0.001 or y < -0.001 or x + w > 1.001 or y + h > 1.001:
+            return None, f"item {n}: it sticks out of the map"
+        x, y = max(0.0, x), max(0.0, y)
+        w, h = min(w, 1.0 - x), min(h, 1.0 - y)
+        if p["kind"] == "cabinet":
+            ref = str(p.get("ref") or "").strip()
+            if ref not in tops:
+                return None, f"item {n}: there is no cabinet or location {ref!r}"
+            if ref in seen:
+                return None, f"{ref} is on this map twice"
+            seen.add(ref)
+            out.append(("cabinet", ref, None, None, x, y, w, h))
+        else:
+            label = re.sub(r"\s+", " ", str(p.get("label") or "")).strip()
+            if not label:
+                return None, f"item {n}: an area needs a label"
+            if len(label) > 40:
+                return None, f"item {n}: the label is too long (40 characters at most)"
+            color = p.get("color") if p.get("color") in PIN_COLORS else PIN_COLORS[0]
+            out.append(("area", None, label, color, x, y, w, h))
+    return out, None
+
+
+def api_place(body):
+    """Create, change or delete a place, or save what is pinned on it.
+    action: save {id?, name, kind, aspect, span_m?, image? (JPEG data URL), clear_image?}
+            pins {id, pins:[{kind, ref|label, color?, x, y, w, h}]}  -- the whole list
+            delete {id}"""
+    import math, time as _t
+    c = con()
+    act = (body.get("action") or "").strip()
+    pid = str(body.get("id") or "").strip()
+    row = c.execute("SELECT * FROM places WHERE id=?", (pid,)).fetchone() if pid else None
+    if act in ("pins", "delete") and not row:
+        return {"ok": False, "error": f"no such map {pid!r}"}
+
+    if act == "save":
+        if pid and not row:
+            return {"ok": False, "error": f"no such map {pid!r}"}
+        name = re.sub(r"\s+", " ", str(body.get("name") or (row["name"] if row else ""))).strip()
+        if not name:
+            return {"ok": False, "error": "give the map a name (Garage, North wall, ...)"}
+        if len(name) > 40:
+            return {"ok": False, "error": "the name is too long (40 characters at most)"}
+        kind = body.get("kind") or (row["kind"] if row else "room")
+        if kind not in PLACE_KINDS:
+            return {"ok": False, "error": f"kind must be one of {', '.join(PLACE_KINDS)}"}
+        dup = c.execute("SELECT id FROM places WHERE lower(name)=lower(?) AND id<>?",
+                        (name, pid)).fetchone()
+        if dup:
+            return {"ok": False, "error": f"there is already a map called {name}"}
+        try:
+            aspect = float(body.get("aspect") if body.get("aspect") is not None
+                           else (row["aspect"] if row else 1.5))
+            span = body.get("span_m", row["span_m"] if row else None)
+            span = float(span) if span not in (None, "") else None
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "the map's size is not a number"}
+        if not math.isfinite(aspect) or not 0.2 <= aspect <= 5:
+            return {"ok": False, "error": "the map is too long and thin (5 to 1 at most)"}
+        if span is not None and (not math.isfinite(span) or not 0.05 <= span <= 1000):
+            return {"ok": False, "error": "the real-world width must be between 5 cm and 1 km"}
+        if not pid:
+            pid = "pl" + hashlib.sha1(f"{name}|{_t.time()}".encode()).hexdigest()[:8]
+        image = row["image"] if row else None
+        if body.get("image"):
+            image, err = _place_image(pid, body["image"], image)
+            if err:
+                return {"ok": False, "error": err}
+        elif body.get("clear_image") and image:
+            try:
+                (PHOTOS / pathlib.Path(image).name).unlink()
+            except OSError:
+                pass
+            image = None
+        if row:
+            c.execute("UPDATE places SET name=?, kind=?, aspect=?, span_m=?, image=?, "
+                      "updated_at=? WHERE id=?", (name, kind, aspect, span, image, now(), pid))
+        else:
+            c.execute("INSERT INTO places (id, name, kind, aspect, span_m, image, created_at, "
+                      "updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                      (pid, name, kind, aspect, span, image, now(), now()))
+        c.commit()
+        return {"ok": True, "id": pid, "name": name, "new": not row,
+                "image_url": ("/photos/" + image) if image else None}
+
+    if act == "pins":
+        clean, err = _clean_pins(c, body.get("pins"))
+        if err:
+            return {"ok": False, "error": err}
+        refs = [p[1] for p in clean if p[0] == "cabinet"]
+        moved = []
+        if refs:
+            q = ",".join("?" * len(refs))
+            moved = [dict(r) for r in c.execute(
+                f"""SELECT p.ref, pl.name AS was_in FROM place_pins p
+                    JOIN places pl ON pl.id=p.place_id
+                    WHERE p.kind='cabinet' AND p.place_id<>? AND p.ref IN ({q})""",
+                [pid] + refs)]
+            c.execute(f"DELETE FROM place_pins WHERE kind='cabinet' AND place_id<>? "
+                      f"AND ref IN ({q})", [pid] + refs)
+        c.execute("DELETE FROM place_pins WHERE place_id=?", (pid,))
+        c.executemany("INSERT INTO place_pins (place_id, kind, ref, label, color, x, y, w, h) "
+                      "VALUES (?,?,?,?,?,?,?,?,?)", [(pid,) + p for p in clean])
+        c.execute("UPDATE places SET updated_at=? WHERE id=?", (now(), pid))
+        c.commit()
+        return {"ok": True, "id": pid, "pins": len(clean), "moved": moved}
+
+    if act == "delete":
+        n = c.execute("SELECT COUNT(*) n FROM place_pins WHERE place_id=?", (pid,)).fetchone()["n"]
+        c.execute("DELETE FROM place_pins WHERE place_id=?", (pid,))
+        c.execute("DELETE FROM places WHERE id=?", (pid,))
+        c.commit()
+        if row["image"]:
+            try:
+                (PHOTOS / pathlib.Path(row["image"]).name).unlink()
+            except OSError:
+                pass
+        return {"ok": True, "deleted": pid, "pins_removed": n}
+
+    return {"ok": False, "error": "action must be save, pins or delete"}
+
+
 def _ensure_bin_project_schema():
     """bins.project_id: the project a bin is kept for (the R1 cart carries project tags).
     Additive and idempotent, run on every start. NULL = a general-stock bin."""
@@ -1909,6 +2181,7 @@ def _ensure_bin_project_schema():
                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
                    w REAL NOT NULL, h REAL NOT NULL, unit TEXT NOT NULL DEFAULT 'in',
                    created_at TEXT)""")
+    _places_schema(c)
     c.commit()
     c.close()
 
@@ -3776,7 +4049,7 @@ GET_ROUTES  = {"/api/bins": api_bins, "/api/lookup": api_lookup,
                "/api/recent": api_recent, "/api/stats": api_stats,
                "/api/search": api_search, "/api/photos": api_photos,
                "/api/drawer": api_drawer, "/api/locations": api_locations,
-               "/api/capacity": api_capacity, "/api/fingerprint": api_fingerprint, "/api/suggest": api_suggest, "/api/suggest_project": api_suggest_project, "/api/project_bins": api_project_bins, "/api/projects": api_projects, "/api/models": api_models, "/api/library": api_library_get, "/api/settings": api_settings_get,"/api/attention": api_attention, "/api/map": api_map,
+               "/api/capacity": api_capacity, "/api/fingerprint": api_fingerprint, "/api/suggest": api_suggest, "/api/suggest_project": api_suggest_project, "/api/project_bins": api_project_bins, "/api/projects": api_projects, "/api/models": api_models, "/api/library": api_library_get, "/api/places": api_places, "/api/settings": api_settings_get,"/api/attention": api_attention, "/api/map": api_map,
                "/api/pulse": api_pulse, "/api/purchases": api_purchases, "/api/identify": api_identify,
                "/api/item_photos": api_item_photos, "/api/items": api_items, "/api/part": api_part, "/api/project": api_project,
                "/api/name_proposals": api_name_proposals,
@@ -3784,7 +4057,7 @@ GET_ROUTES  = {"/api/bins": api_bins, "/api/lookup": api_lookup,
 POST_ROUTES = {"/api/stow": api_stow, "/api/photo": api_photo,
                "/api/rebuild_usage": api_rebuild_usage,
                "/api/bin": api_add_bin, "/api/library": api_library_post,
-               "/api/divide": api_divide, "/api/move": api_move, "/api/calibrate": api_calibrate,
+               "/api/divide": api_divide, "/api/place": api_place, "/api/move": api_move, "/api/calibrate": api_calibrate,
                "/api/photo_delete": api_photo_delete, "/api/vision": api_vision, "/api/link_purchase": api_link_purchase,
                "/api/print": api_print, "/api/item_update": api_item_update,
                "/api/item_delete": api_item_delete, "/api/assign": api_assign,

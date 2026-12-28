@@ -387,6 +387,52 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
   #map{min-width:0}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* ── places: the map of where the cabinets stand ── */
+.plwrap{overflow:auto;border-radius:10px;border:1px solid var(--rule);margin-top:10px;
+  -webkit-overflow-scrolling:touch}
+.plstage{position:relative;width:100%;background-color:#0d1a14;
+  background-image:linear-gradient(var(--rule) 1px,transparent 1px),
+                   linear-gradient(90deg,var(--rule) 1px,transparent 1px);
+  background-size:10% 10%}
+.plstage.pic{background-size:100% 100%;background-repeat:no-repeat}
+.plstage.zoom{width:220%}
+.plpin{position:absolute;box-sizing:border-box;border-radius:8px;display:flex;overflow:hidden;
+  font-weight:700;font-size:13px;line-height:1.15;user-select:none;-webkit-user-select:none}
+.plpin.cab{background:rgba(7,16,12,.88);color:#fff;border:2px solid var(--good);cursor:pointer;
+  z-index:2;align-items:center;justify-content:center;text-align:center;flex-direction:column}
+.plpin.cab small{font-weight:400;font-size:10px;opacity:.8;max-width:100%;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;padding:0 3px}
+.plpin.area{border:2px dashed var(--c);background:var(--cb);z-index:1;align-items:flex-start}
+.plpin.area span{background:var(--c);color:#07100c;font-size:11px;padding:2px 7px;
+  border-radius:0 0 7px 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plstage.edit .plpin{touch-action:none;cursor:grab}
+.plpin.sel{outline:3px solid #fff;outline-offset:1px;z-index:3}
+.plpin.area.sel{z-index:1}   /* an area never covers a cabinet, selected or not */
+.plpin.hit{animation:plhit .9s ease-in-out 5;z-index:4}
+@keyframes plhit{50%{box-shadow:0 0 0 7px var(--brass);border-color:var(--brass)}}
+.plh{position:absolute;right:0;bottom:0;width:28px;height:28px;touch-action:none;
+  cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#fff 50%);opacity:.9;display:none}
+.plstage.edit .plpin.sel .plh{display:block}
+.plscale{position:absolute;left:8px;bottom:8px;height:7px;border:2px solid #fff;border-top:0;
+  z-index:5;pointer-events:none;filter:drop-shadow(0 0 2px #000)}
+.plscale i{position:absolute;left:0;bottom:9px;font:600 10px system-ui;color:#fff;
+  white-space:nowrap;font-style:normal}
+.pltray{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.pltray .dchip{touch-action:none;cursor:grab}
+.plbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.plbtns button{width:auto;flex:1 1 auto;padding:9px 12px;font-size:14px}
+.pldots{display:flex;gap:9px;margin-top:8px;flex-wrap:wrap}
+.pldots button{all:unset;box-sizing:border-box;width:32px;height:32px;border-radius:50%;
+  background:var(--c);cursor:pointer;border:3px solid transparent}
+.pldots button.on{border-color:#fff}
+.plviews{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;align-items:start}
+.plviews canvas{width:100%;border-radius:8px;border:3px solid transparent;background:#f4f1ea;
+  cursor:pointer;display:block}
+.plviews canvas.on{border-color:var(--good)}
+.plghost{position:fixed;z-index:60;pointer-events:none;border:2px dashed var(--good);
+  background:rgba(53,230,125,.28);border-radius:8px;display:flex;align-items:center;
+  justify-content:center;font-weight:700;font-size:13px;color:#fff}
+.plghost.bad{border-color:#c0392b;background:rgba(192,57,43,.3)}
 </style>
 </head>
 <body>
@@ -434,6 +480,79 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
 </main>
 
 <main id="wall" style="display:none">
+  <div class="card" id="plCard" style="margin-bottom:12px">
+    <div class="prow" style="margin-top:0">
+      <div><b>Where things are</b>
+        <div class="hint" id="plSub">a map of your room, wall or shelves</div></div>
+      <button class="ghost" id="plEdit" style="width:auto;padding:9px 13px;display:none">✏️ Arrange</button>
+    </div>
+    <div id="plTabs" class="cabtabs" style="margin-top:12px"></div>
+
+    <div id="plNew" style="display:none">
+      <div id="plNewName">
+        <label for="plName">Name this space</label>
+        <input id="plName" maxlength="40" placeholder="Garage, North wall, Bench shelves…">
+        <label for="plKind">What is it</label>
+        <select id="plKind">
+          <option value="room">A room, seen from above</option>
+          <option value="wall">A wall, seen from the front</option>
+          <option value="shelf">A shelf unit, seen from the front</option>
+        </select>
+      </div>
+      <label id="plFromLabel">Start from</label>
+      <div class="plbtns">
+        <button class="ghost" id="plFromScan">📡 LiDAR scan file</button>
+        <button class="ghost" id="plFromPhoto">📷 Photo or floor plan</button>
+        <button class="ghost" id="plFromBlank">▦ Blank grid</button>
+      </div>
+      <p class="hint" style="margin-top:10px"><b>LiDAR:</b> scan the space with an iPhone Pro or
+        iPad Pro in a free scanning app (Polycam, Scaniverse, 3D Scanner App), export the scan as
+        <b>OBJ</b>, <b>PLY</b> or <b>GLB</b>, save it to Files, then pick it here. It is flattened
+        into a picture on this phone; the scan file itself is not uploaded.
+        <b>No LiDAR?</b> A photo of the wall, or a screenshot of a floor plan, works the same way.</p>
+      <input type="file" id="plScanFile" hidden>
+      <input type="file" id="plPhotoFile" accept="image/*" hidden>
+      <div class="plbtns"><button class="ghost" id="plNewCancel">Cancel</button></div>
+    </div>
+
+    <div id="plScan" style="display:none">
+      <b>Which view looks like your space?</b>
+      <div class="hint">Your scan seen from three sides. Tap the right one, then turn or mirror it
+        until it matches the room.</div>
+      <div class="plviews" id="plViews"></div>
+      <div class="plbtns">
+        <button class="ghost" id="plTurn">⟳ Turn</button>
+        <button class="ghost" id="plMirror">⇋ Mirror</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="plBand"> Hide the floor and ceiling
+        <span class="hint">(walls and furniture stand out)</span></label>
+      <div class="hint" id="plScanInfo" style="margin-top:8px"></div>
+      <div class="plbtns">
+        <button id="plUseView">Use this view</button>
+        <button class="ghost" id="plScanCancel">Cancel</button>
+      </div>
+    </div>
+
+    <div id="plTools" style="display:none">
+      <label>Not on this map <span class="hint">(drag onto the map, or tap to drop it in the middle)</span></label>
+      <div id="plTray" class="pltray"></div>
+      <div class="plbtns">
+        <button class="ghost" id="plAddArea">＋ Labelled area</button>
+        <button class="ghost" id="plNewPic">🖼 Change picture</button>
+        <button class="ghost" id="plRename">Rename</button>
+        <button class="ghost" id="plDelete">Delete map</button>
+      </div>
+    </div>
+
+    <div id="plBody" style="display:none">
+      <div class="plwrap"><div id="plStage" class="plstage"></div></div>
+      <div id="plSel" style="display:none"></div>
+      <div class="prow">
+        <div id="plNote" class="hint"></div>
+        <button class="ghost" id="plZoom" style="width:auto;padding:7px 11px;font-size:13px">🔍 Zoom</button>
+      </div>
+    </div>
+  </div>
   <div class="card">
     <div class="prow" style="margin-top:0">
       <div><b>The wall</b><div class="hint">tap a drawer to see it or fill it</div></div>
@@ -621,6 +740,7 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
         <input id="qty" type="number" inputmode="numeric" value="1" min="0" step="1">
       </div>
     </div>
+    <p class="hint" id="qtyHint" style="margin-top:8px"></p>
     <p class="hint" style="margin-top:10px">Drawer stays selected — fill one drawer, then move on.</p>
     <label class="chk"><input type="checkbox" id="autoPrint" checked> Print a label automatically for a drawer that has no tag yet</label>
   </div>
@@ -641,6 +761,7 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
 
 <div id="drawerbox"><div class="sheet">
   <h3 id="dbTitle">Drawer</h3>
+  <div id="dbWhere" class="hint" style="display:none;margin:-4px 0 8px"></div>
   <div id="dbContents"></div>
   <div class="prow"><b style="font-size:14px">Put something here</b>
     <span class="hint" id="dbQueueNote"></span></div>
@@ -667,6 +788,49 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
 <script>
 const $ = s => document.querySelector(s);
 const codeEl=$("#code"), nameEl=$("#name"), binEl=$("#bin"), qtyEl=$("#qty"), hitEl=$("#hit");
+
+// ── the count, filled for you ───────────────────────────────────────────────
+// Two things know how many there are before the operator types: the label in the photo
+// ("10 PCS") and the order the scan was matched to (2 bought x 10 in a pack). Either one
+// fills the box, says where the number came from, and stays one tap away when it is not
+// the one in use. The label wins: it is in your hand, the order is only what was bought.
+// A number the operator typed is never replaced, and a part that already has stock is
+// never filled on its own, because there the number means "add" or "recount".
+// <qty-core>
+let qtyTyped = false, qtyHasStock = false, qtySrc = {};
+function qtyNote(){
+  const el = $("#qtyHint");
+  if(!el) return;
+  const rows = ["label", "order"].filter(k => qtySrc[k]).map(k => {
+    const s = qtySrc[k];
+    return Number(qtyEl.value) === s.n
+      ? `<b>${s.n}</b> ${esc(s.why)}`
+      : `<button class="ghost qUse" data-n="${s.n}" style="padding:4px 10px;margin-right:6px">use ${s.n}</button>${esc(s.why)}`;
+  });
+  el.innerHTML = rows.length ? rows.join("<br>") + "<br>Change the number if it is wrong." : "";
+  el.querySelectorAll(".qUse").forEach(b => b.onclick = ()=>{
+    qtyEl.value = b.dataset.n; qtyTyped = true; saveLabel(); qtyNote(); });
+}
+function offerQty(kind, n, why){
+  n = Math.round(Number(n));
+  if(!(n > 0)){ delete qtySrc[kind]; qtyNote(); return; }
+  qtySrc[kind] = {n, why: why || ""};
+  const best = qtySrc.label || qtySrc.order;
+  if(!qtyTyped && !qtyHasStock){ qtyEl.value = String(best.n); saveLabel(); }
+  qtyNote();
+}
+function dropQty(kind){
+  const s = qtySrc[kind];
+  if(!s) return;
+  delete qtySrc[kind];
+  if(!qtyTyped && !qtyHasStock && Number(qtyEl.value) === s.n){
+    const other = qtySrc.label || qtySrc.order;
+    qtyEl.value = other ? String(other.n) : "1"; saveLabel();
+  }
+  qtyNote();
+}
+// </qty-core>
+qtyEl.addEventListener("input", ()=>{ qtyTyped = true; qtyNote(); });
 let lastBin = localStorage.getItem("ck_bin") || "";
 let codeKind = "upc";
 
@@ -992,7 +1156,7 @@ function partTools(d){
 async function lookup(code){
   if(!code) return;
   stowExisting = false; stowExistingBin = null; qtyMeaning = null;
-  stowChoice = null; unknownCode = null;
+  stowChoice = null; unknownCode = null; qtyHasStock = false;
   if(code !== combineTarget){ combineCode = null; combineTarget = null; }
   if(code !== lastLookupCode){
     if(lastLookupCode && !nameTyped){ nameEl.value = ""; $("#nameHint").textContent = ""; }
@@ -1024,6 +1188,7 @@ async function lookup(code){
     if(!nameEl.value || !nameTyped) nameEl.value = d.name;
     stowExistingItem = true;   // already named; stowing must not silently rename it
     const binned = (d.stock||[]).filter(s => s.bin_id);
+    qtyHasStock = binned.length > 0; qtyNote();
     if(binned.length){
       // ALREADY STOWED. Tell the operator exactly where it lives, and give the two choices
       // that matter at that moment: top up the drawer it is already in, or put this batch
@@ -1112,6 +1277,7 @@ async function lookup(code){
     // link THIS line rather than letting the fuzzy matcher guess a different one.
     if(d.line_id){
       pendingLink = d.line_id;
+      offerQty("order", d.pieces, d.pieces_from);
       const sb = $("#sugg");
       sb.style.display = "";
       sb.innerHTML = `<span class="pill known">will link to this purchase</span>
@@ -1185,6 +1351,7 @@ async function showRecent(code, text){
   box.querySelectorAll(".rbPick").forEach(b => b.onclick = ()=>{
     const p = d.purchases[Number(b.dataset.i)];
     pendingLink = p.line_id;
+    offerQty("order", p.pieces, p.pieces_from);
     if(!nameTyped) nameEl.value = p.description || "";
     box.style.display = "none";
     const sb = $("#sugg");
@@ -1210,7 +1377,7 @@ let t; codeEl.addEventListener("input", ()=>{ clearTimeout(t);
 let pendingLink = null;
 let suggT;
 
-function clearSugg(){ pendingLink = null; $("#sugg").style.display = "none"; }
+function clearSugg(){ pendingLink = null; $("#sugg").style.display = "none"; dropQty("order"); }
 
 async function askSuggest(text){
   // A purchase already chosen (barcode match, "That's it", or a pick from recent orders)
@@ -1235,6 +1402,7 @@ async function askSuggest(text){
     </div>`;
   $("#sgYes").onclick = ()=>{
     pendingLink = sg.line_id;
+    offerQty("order", sg.pieces, sg.pieces_from);
     if(sg.description && !nameTyped) nameEl.value = sg.description;
     refineName();      // the purchase title is marketing copy; make it a name
     box.innerHTML = `<span class="pill known">will link to this purchase</span>
@@ -1338,6 +1506,7 @@ function wireIdBtn(){
       // black SOT-23-6 fits thousands of parts — so it fills the EDITABLE name field and
       // shows its confidence, rather than committing anything. No modal to dismiss.
       nameEl.value = d.candidate;
+      if(d.quantity) offerQty("label", d.quantity, `from the label: "${d.quantity_text || d.quantity}"`);
       $("#nameHint").textContent = `— image guess ${Math.round((d.confidence||0)*100)}% · edit if wrong`;
       toast("Filled from the photo — edit if wrong");
     } else {
@@ -1532,6 +1701,7 @@ async function tryVision(photoId){
     // Auto-fill the editable name field; show the model's confidence so a shaky guess is
     // obvious and easy to correct. No modal.
     if(!nameEl.value.trim() && !nameTyped) nameEl.value = d.candidate;
+    if(d.quantity) offerQty("label", d.quantity, `from the label: "${d.quantity_text || d.quantity}"`);
     $("#nameHint").textContent = `— image guess ${Math.round((d.confidence||0)*100)}%${d.reasoning? " · "+d.reasoning : ""} · edit if wrong`;
     refineName();
     return true;
@@ -1667,6 +1837,12 @@ $("#save").onclick = async ()=>{
   lastBin = advancedTo || r.bin || lastBin;
   try{ localStorage.setItem("ck_bin", lastBin); }catch(e){}
   if(binEl) binEl.value = lastBin;
+  // The picker moved on, but the tag you want now is for the drawer just FILLED. Print
+  // label printed the advanced-to drawer -- an empty C8-23 tag after a C8-22 stow
+  // (operator, 2026-12-28). It now prints the stowed drawer while the picker still sits
+  // where the stow left it, and says so on the button.
+  justStowed = r.bin ? {bin: r.bin, pickerAt: binEl ? binEl.value : null} : null;
+  printLabel();
   // Clear the PART fields so the next scan starts clean, and replace the scan card with a
   // loud confirmation that says WHERE THE PICKER NOW POINTS. It used to promise "C1-05
   // stays selected" while the picker had already moved to C1-06 -- the card and the
@@ -1699,6 +1875,7 @@ function resetPartFields(){
   $("#confirm").style.display = "none"; $("#nameHint").textContent = "";
   $("#matches").innerHTML = "";
   codeEl.value=""; nameEl.value=""; qtyEl.value="1"; stowMode="set"; codeKind="upc";
+  qtyTyped = false; qtyHasStock = false; qtySrc = {}; qtyNote();
   qtyMeaning = null; stowExisting = false; stowExistingBin = null;
   nameTyped = false; stowExistingItem = false; nameSeq++; lastLookupCode = ""; pendingIdent = null;
   unknownCode = null; combineCode = null; combineTarget = null; stowChoice = null; shareBin = null;
@@ -1717,7 +1894,7 @@ async function stowFromQueue(code, qty){
   if(bin) binEl.value = bin;
   codeEl.value = code;
   await lookup(code);
-  if(Number(qty) > 0) qtyEl.value = String(Math.round(Number(qty)));
+  if(Number(qty) > 0){ qtyEl.value = String(Math.round(Number(qty))); qtyTyped = true; qtyNote(); }
   $("#nameHint").textContent = "— from the queue · check the count, then tap the green button";
   saveLabel();
   hitEl.scrollIntoView({behavior: "smooth", block: "center"});
@@ -1792,8 +1969,25 @@ nameEl.addEventListener("input", ()=>{
 // Print the label for whatever drawer is selected. Deliberately a button and not a
 // side-effect of stowing: re-stowing, fixing a typo or correcting a quantity would each
 // spit a label, and a roll of near-duplicates is worse than none.
+let justStowed = null;
+function printTarget(){
+  if(justStowed && binEl && binEl.value === justStowed.pickerAt) return justStowed.bin;
+  justStowed = null;
+  return binEl ? binEl.value : "";
+}
+function printLabel(){
+  const b = $("#printBtn"); if(!b) return;
+  const x = printTarget();
+  const want = x ? `🏷️ Print ${x} label` : "🏷️ Print label";
+  if(b.textContent !== want) b.textContent = want;
+}
+if(binEl){ binEl.addEventListener("change", printLabel); binEl.addEventListener("input", printLabel); }
+// Map taps and scans set the picker in code, which fires no event: re-read it so the
+// button never names a drawer other than the one it will print.
+setInterval(printLabel, 400);
 $("#printBtn").onclick = async ()=>{
-  const bin = binEl.value;
+  const bin = printTarget();
+  printLabel();
   if(!bin) return toast("Pick a drawer first", true);
   toast("Printing " + bin + "…");
   const r = await j("/api/print", {method:"POST", headers:{"Content-Type":"application/json"},
@@ -2380,6 +2574,7 @@ $("#rqSend").onclick = async ()=>{
 // depends on whether you are holding a part or standing at the cabinet.
 let wallCab = null;
 async function loadWall(){
+  loadPlaces();
   const d = await j("/api/bins");
   if(d.error || !d.cabinets) return;
   $("#wallTabs").innerHTML = d.cabinets.map(c =>
@@ -2459,9 +2654,633 @@ async function wallMap(cab){
     if(navigator.vibrate) navigator.vibrate(20);
     openDrawer(el.dataset.id);
   });
+  const wh = plWhereLocal(cab);
   $("#wallNote").textContent =
-    `${d.label} — ${d.occupied}/${d.drawers} in use · ${cabSummary(d)}`;
+    `${d.label} — ${d.occupied}/${d.drawers} in use · ${cabSummary(d)}` +
+    (wh ? ` · 📍 ${wh.place}${wh.area ? " · " + wh.area : ""}` : "");
 }
+
+// ── places: a map of the real space, cabinets pinned where they stand ────────
+// A place's picture is a flattened LiDAR scan, a photo, or a blank grid. Cabinets, carts
+// and totes are dragged onto it; labelled areas say what part of the room is what. Pin
+// positions are fractions of the picture, so they hold on any screen.
+//
+// A web page cannot drive the phone's LiDAR sensor, so the scan comes in as a FILE that a
+// scanning app exported. It is read and flattened here, on the phone; only the resulting
+// picture is uploaded.
+
+// <scan-core> pure functions, no DOM: unit-tested outside the browser.
+const SCAN_MAX = 600000;                 // points kept; a denser scan is thinned evenly
+function scanCollector(){
+  let buf = new Float32Array(6 * SCAN_MAX), n = 0, stride = 1, seen = 0;
+  return {
+    add(x, y, z){
+      if(seen++ % stride) return;
+      if(!(isFinite(x) && isFinite(y) && isFinite(z))) return;
+      if(n === 2 * SCAN_MAX){            // full: keep every second point, halve the intake
+        for(let i = 0; i < SCAN_MAX; i++){
+          buf[3*i] = buf[6*i]; buf[3*i+1] = buf[6*i+1]; buf[3*i+2] = buf[6*i+2];
+        }
+        n = SCAN_MAX; stride *= 2;
+        if((seen - 1) % stride) return;
+      }
+      buf[3*n] = x; buf[3*n+1] = y; buf[3*n+2] = z; n++;
+    },
+    done(){ return buf.subarray(0, 3 * n); }
+  };
+}
+function scanOBJ(text){
+  const c = scanCollector();
+  const re = /^v[ \t]+([-+.\deE]+)[ \t]+([-+.\deE]+)[ \t]+([-+.\deE]+)/gm;
+  let m;
+  while((m = re.exec(text))) c.add(+m[1], +m[2], +m[3]);
+  return c.done();
+}
+const PLY_SIZE = {char:1, uchar:1, int8:1, uint8:1, short:2, ushort:2, int16:2, uint16:2,
+                  int:4, uint:4, int32:4, uint32:4, float:4, float32:4, double:8, float64:8};
+function scanPLY(buf){
+  const u = new Uint8Array(buf);
+  let head = "";
+  for(let i = 0; i < Math.min(u.length, 65536); i++) head += String.fromCharCode(u[i]);
+  const e = head.indexOf("end_header");
+  if(!head.startsWith("ply") || e < 0) throw new Error("that is not a PLY file");
+  const start = head.indexOf("\n", e) + 1;
+  let fmt = "", nv = 0, cur = null, first = null;
+  const props = [];
+  for(const ln of head.slice(0, e).split(/\r?\n/)){
+    const t = ln.trim().split(/\s+/);
+    if(t[0] === "format") fmt = t[1];
+    else if(t[0] === "element"){ cur = t[1]; if(first === null) first = cur; if(cur === "vertex") nv = +t[2]; }
+    else if(t[0] === "property" && cur === "vertex"){
+      if(t[1] === "list" || !PLY_SIZE[t[1]]) throw new Error("this PLY file stores its points in a way the app cannot read");
+      props.push({type: t[1], name: t[2]});
+    }
+  }
+  if(first !== "vertex" || !nv) throw new Error("this PLY file has no points");
+  const at = {}; let stride = 0;
+  props.forEach((p, i) => { at[p.name] = {off: stride, type: p.type, i}; stride += PLY_SIZE[p.type]; });
+  if(!at.x || !at.y || !at.z) throw new Error("this PLY file has no x, y, z");
+  const c = scanCollector();
+  if(fmt === "ascii"){
+    let text = "";
+    const CH = 1 << 15;
+    for(let i = start; i < u.length; i += CH) text += String.fromCharCode.apply(null, u.subarray(i, Math.min(u.length, i + CH)));
+    const lines = text.split(/\r?\n/);
+    for(let k = 0; k < nv && k < lines.length; k++){
+      const f = lines[k].trim().split(/\s+/);
+      c.add(+f[at.x.i], +f[at.y.i], +f[at.z.i]);
+    }
+  } else if(fmt === "binary_little_endian" || fmt === "binary_big_endian"){
+    const le = fmt === "binary_little_endian";
+    const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+    const rd = (p, o) => {
+      switch(PLY_SIZE[p.type]){
+        case 8: return dv.getFloat64(o, le);
+        case 4: return /^(float|float32)$/.test(p.type) ? dv.getFloat32(o, le)
+                     : /^u/.test(p.type) ? dv.getUint32(o, le) : dv.getInt32(o, le);
+        case 2: return /^u/.test(p.type) ? dv.getUint16(o, le) : dv.getInt16(o, le);
+        default: return /^u/.test(p.type) ? dv.getUint8(o) : dv.getInt8(o);
+      }
+    };
+    if(start + nv * stride > u.length) throw new Error("this PLY file is cut short");
+    for(let k = 0, o = start; k < nv; k++, o += stride)
+      c.add(rd(at.x, o + at.x.off), rd(at.y, o + at.y.off), rd(at.z, o + at.z.off));
+  } else throw new Error("this PLY file is in a format the app cannot read");
+  return c.done();
+}
+function scanMat(n){                      // a glTF node's own 4x4, column-major
+  if(n.matrix) return n.matrix;
+  const t = n.translation || [0,0,0], q = n.rotation || [0,0,0,1], s = n.scale || [1,1,1];
+  const [x, y, z, w] = q;
+  return [(1-2*(y*y+z*z))*s[0], (2*(x*y+z*w))*s[0], (2*(x*z-y*w))*s[0], 0,
+          (2*(x*y-z*w))*s[1], (1-2*(x*x+z*z))*s[1], (2*(y*z+x*w))*s[1], 0,
+          (2*(x*z+y*w))*s[2], (2*(y*z-x*w))*s[2], (1-2*(x*x+y*y))*s[2], 0,
+          t[0], t[1], t[2], 1];
+}
+function scanMul(a, b){                   // a · b, column-major
+  const o = new Array(16);
+  for(let c = 0; c < 4; c++) for(let r = 0; r < 4; r++)
+    o[4*c+r] = a[r]*b[4*c] + a[4+r]*b[4*c+1] + a[8+r]*b[4*c+2] + a[12+r]*b[4*c+3];
+  return o;
+}
+function scanGLB(buf){
+  const dv = new DataView(buf);
+  if(dv.byteLength < 20 || dv.getUint32(0, true) !== 0x46546C67) throw new Error("that is not a GLB file");
+  let off = 12, json = null, bin = null;
+  while(off + 8 <= dv.byteLength){
+    const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true);
+    if(type === 0x4E4F534A){
+      let s = ""; const u = new Uint8Array(buf, off + 8, len); const CH = 1 << 15;
+      for(let i = 0; i < u.length; i += CH) s += String.fromCharCode.apply(null, u.subarray(i, Math.min(u.length, i + CH)));
+      json = JSON.parse(decodeURIComponent(escape(s)));
+    } else if(type === 0x004E4942 && !bin) bin = off + 8;
+    off += 8 + len;
+  }
+  if(!json || bin === null) throw new Error("this GLB file has no shape in it");
+  if((json.extensionsRequired || []).some(x => /draco|meshopt/i.test(x)))
+    throw new Error("this GLB file is compressed. Export the scan as OBJ or PLY instead");
+  const c = scanCollector();
+  const mesh = (mi, M) => {
+    for(const pr of (json.meshes[mi].primitives || [])){
+      const ai = pr.attributes && pr.attributes.POSITION;
+      if(ai == null) continue;
+      const a = json.accessors[ai];
+      if(a.componentType !== 5126 || a.type !== "VEC3" || a.bufferView == null) continue;
+      const bv = json.bufferViews[a.bufferView];
+      if((bv.buffer || 0) !== 0) continue;
+      const stride = bv.byteStride || 12;
+      let o = bin + (bv.byteOffset || 0) + (a.byteOffset || 0);
+      if(o + (a.count - 1) * stride + 12 > dv.byteLength) throw new Error("this GLB file is cut short");
+      for(let i = 0; i < a.count; i++, o += stride){
+        const x = dv.getFloat32(o, true), y = dv.getFloat32(o + 4, true), z = dv.getFloat32(o + 8, true);
+        c.add(M[0]*x + M[4]*y + M[8]*z + M[12], M[1]*x + M[5]*y + M[9]*z + M[13], M[2]*x + M[6]*y + M[10]*z + M[14]);
+      }
+    }
+  };
+  const I = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  const walk = (ni, P, depth) => {
+    const n = (json.nodes || [])[ni]; if(!n || depth > 32) return;
+    const M = scanMul(P, scanMat(n));
+    if(n.mesh != null && json.meshes && json.meshes[n.mesh]) mesh(n.mesh, M);
+    (n.children || []).forEach(k => walk(k, M, depth + 1));
+  };
+  const scene = (json.scenes || [])[json.scene || 0];
+  if(scene && scene.nodes && scene.nodes.length) scene.nodes.forEach(k => walk(k, I, 0));
+  else (json.meshes || []).forEach((_, mi) => mesh(mi, I));
+  return c.done();
+}
+function scanRead(name, buf){
+  // By what the file IS, then by its name: scanning apps are loose with extensions.
+  const u = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  const magic = String.fromCharCode.apply(null, u);
+  let pts;
+  if(magic === "glTF") pts = scanGLB(buf);
+  else if(magic.startsWith("ply")) pts = scanPLY(buf);
+  else if(/\.(usdz|usd|usda|usdc|reality)$/i.test(name))
+    throw new Error("USDZ files cannot be read here. In the scanning app, export as OBJ, PLY or GLB instead");
+  else if(magic.startsWith("PK"))
+    throw new Error("that is a zipped file. Unzip it and pick the OBJ, PLY or GLB inside");
+  else {
+    const U = new Uint8Array(buf); let text = ""; const CH = 1 << 15;
+    for(let i = 0; i < U.length; i += CH) text += String.fromCharCode.apply(null, U.subarray(i, Math.min(U.length, i + CH)));
+    pts = scanOBJ(text);
+  }
+  if(pts.length < 3 * 50) throw new Error("no scan found in that file. It should be an OBJ, PLY or GLB export");
+  return pts;
+}
+function scanBounds(pts){
+  // The middle 99% on each axis: one stray point must not shrink the room to a dot.
+  const n = pts.length / 3, step = Math.max(1, Math.floor(n / 20000)), lo = [], hi = [];
+  for(let a = 0; a < 3; a++){
+    const s = [];
+    for(let i = 0; i < n; i += step) s.push(pts[3*i + a]);
+    s.sort((p, q) => p - q);
+    lo[a] = s[Math.floor(s.length * 0.005)];
+    hi[a] = s[Math.min(s.length - 1, Math.floor(s.length * 0.995))];
+  }
+  return {lo, hi};
+}
+function scanGrid(pts, b, drop, turn, mirror, maxPx, band){
+  // Flatten along one axis. turn = quarter turns clockwise, mirror = left-right flip.
+  // band: leave out the nearest and farthest 12% along that axis. Seen from above, that is
+  // the floor and the ceiling, which otherwise paint the whole room grey and bury the walls.
+  const sd = b.hi[drop] - b.lo[drop];
+  const dlo = band ? b.lo[drop] + 0.12 * sd : -Infinity, dhi = band ? b.hi[drop] - 0.12 * sd : Infinity;
+  const ax = [0, 1, 2].filter(a => a !== drop), ua = ax[0], va = ax[1];
+  const su = b.hi[ua] - b.lo[ua], sv = b.hi[va] - b.lo[va];
+  if(!(su > 0 && sv > 0)) throw new Error("the scan is flat from this side");
+  const swap = (turn & 1) === 1, spanX = swap ? sv : su, spanY = swap ? su : sv;
+  let W, H;
+  if(spanX >= spanY){ W = maxPx; H = Math.max(8, Math.round(maxPx * spanY / spanX)); }
+  else { H = maxPx; W = Math.max(8, Math.round(maxPx * spanX / spanY)); }
+  const grid = new Uint16Array(W * H), n = pts.length / 3;
+  const fat = n < W * H / 3 ? 1 : 0;      // a sparse scan gets 2x2 dots so it reads as lines
+  let mx = 0;
+  for(let i = 0; i < n; i++){
+    const dz = pts[3*i + drop];
+    if(dz < dlo || dz > dhi) continue;
+    const u = (pts[3*i + ua] - b.lo[ua]) / su, v0 = (pts[3*i + va] - b.lo[va]) / sv;
+    if(u < 0 || u > 1 || v0 < 0 || v0 > 1) continue;
+    const v = 1 - v0;                     // the second axis points up the picture
+    let x, y;
+    switch(turn & 3){
+      case 0: x = u; y = v; break;
+      case 1: x = 1 - v; y = u; break;
+      case 2: x = 1 - u; y = 1 - v; break;
+      default: x = v; y = 1 - u;
+    }
+    if(mirror) x = 1 - x;
+    const px = Math.min(W - 1, x * W | 0), py = Math.min(H - 1, y * H | 0);
+    for(let dy = 0; dy <= fat; dy++) for(let dx = 0; dx <= fat; dx++){
+      const qx = px + dx, qy = py + dy;
+      if(qx >= W || qy >= H) continue;
+      const k = qy * W + qx;
+      if(grid[k] < 65535){ const g = ++grid[k]; if(g > mx) mx = g; }
+    }
+  }
+  return {W, H, grid, mx, aspect: W / H, span: spanX};
+}
+// </scan-core>
+
+function scanPaint(g, cv){
+  cv.width = g.W; cv.height = g.H;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(g.W, g.H), d = img.data;
+  const lm = Math.log(1 + g.mx) || 1;
+  for(let k = 0, o = 0; k < g.grid.length; k++, o += 4){
+    const c = g.grid[k], t = c ? Math.min(1, 0.3 + 0.7 * Math.log(1 + c) / lm) : 0;
+    d[o] = 244 - t * 224; d[o+1] = 241 - t * 201; d[o+2] = 234 - t * 204; d[o+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+const PLC = {blue:"#4aa8ff", green:"#35e67d", amber:"#ffb74a", red:"#ff5a5f", violet:"#b48cff", grey:"#b8c4be"};
+const PL_ASPECT = {room: 1.4, wall: 1.8, shelf: 0.8};
+let pl = {places: [], locs: [], cur: null, edit: false, sel: null, mode: null, picFor: null,
+          scan: null, saveT: null, flash: null, zoom: false};
+let plDrag = null;
+const plCur = () => pl.places.find(p => p.id === pl.cur) || null;
+const plPct = v => (v * 100).toFixed(3) + "%";
+const plClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+async function loadPlaces(){
+  const d = await j("/api/places");
+  if(!d || d.error || !d.places) return;
+  pl.places = d.places; pl.locs = d.locations || [];
+  if(!plCur()){
+    let want = null; try{ want = localStorage.getItem("ck_place"); }catch(e){}
+    pl.cur = (pl.places.find(p => p.id === want) || pl.places[0] || {}).id || null;
+    pl.sel = null;
+  }
+  plRender();
+}
+
+function plWhereLocal(ref){
+  // Which map a cabinet is on and the labelled area it sits in, from what is loaded.
+  for(const p of pl.places){
+    const n = p.pins.find(x => x.kind === "cabinet" && x.ref === ref);
+    if(!n) continue;
+    const cx = n.x + n.w / 2, cy = n.y + n.h / 2;
+    const a = p.pins.filter(x => x.kind === "area" && x.x <= cx && x.x + x.w >= cx && x.y <= cy && x.y + x.h >= cy)
+                    .sort((s, t) => s.w * s.h - t.w * t.h)[0];
+    return {place_id: p.id, place: p.name, area: a ? a.label : null};
+  }
+  return null;
+}
+
+function plRender(){
+  const p = plCur(), busy = pl.mode === "new" || pl.mode === "scan";
+  $("#plTabs").innerHTML = pl.places.map(x =>
+      `<button data-pl="${esc(x.id)}" class="${x.id === pl.cur && !busy ? "on" : ""}">${esc(x.name)}</button>`).join("") +
+      `<button data-pl="+" class="${pl.mode === "new" && !pl.picFor ? "on" : ""}">＋ New map</button>`;
+  $("#plTabs").querySelectorAll("button").forEach(b => b.onclick = () => {
+    if(b.dataset.pl === "+"){ plNewOpen(null); return; }
+    pl.cur = b.dataset.pl; pl.mode = null; pl.picFor = null; pl.sel = null; pl.edit = false;
+    try{ localStorage.setItem("ck_place", pl.cur); }catch(e){}
+    plRender();
+  });
+  $("#plSub").textContent = pl.places.length
+    ? (pl.edit ? "drag things where they really are · changes save by themselves" : "tap a cabinet to open it")
+    : "Map your room, wall or shelves, then drag each cabinet to where it stands.";
+  $("#plNew").style.display = pl.mode === "new" ? "" : "none";
+  $("#plNewName").style.display = pl.picFor ? "none" : "";
+  $("#plFromLabel").textContent = pl.picFor ? "New picture for this map" : "Start from";
+  $("#plScan").style.display = pl.mode === "scan" ? "" : "none";
+  const show = !!p && !busy;
+  $("#plBody").style.display = show ? "" : "none";
+  $("#plTools").style.display = show && pl.edit ? "" : "none";
+  $("#plEdit").style.display = show ? "" : "none";
+  $("#plEdit").textContent = pl.edit ? "✓ Done" : "✏️ Arrange";
+  if(!show) return;
+  plStage(); plTray(); plSelPanel();
+}
+
+function plStage(){
+  const p = plCur(), st = $("#plStage");
+  if(!p) return;
+  st.style.aspectRatio = String(p.aspect);
+  st.style.backgroundImage = p.image_url ? `url("${p.image_url}")` : "";
+  st.className = "plstage" + (p.image_url ? " pic" : "") + (pl.edit ? " edit" : "") + (pl.zoom ? " zoom" : "");
+  const locOf = id => pl.locs.find(l => l.id === id) || {};
+  let scale = "";
+  if(p.span_m){
+    const unit = p.span_m >= 2 ? 1 : 0.1;
+    scale = `<div class="plscale" style="width:${plPct(unit / p.span_m)}"><i>${unit === 1 ? "1 m" : "10 cm"}</i></div>`;
+  }
+  st.innerHTML = p.pins.map((n, i) => {
+    const pos = `left:${plPct(n.x)};top:${plPct(n.y)};width:${plPct(n.w)};height:${plPct(n.h)}`;
+    const cls = (pl.edit && pl.sel === i ? " sel" : "") + (n.kind === "cabinet" && pl.flash === n.ref ? " hit" : "");
+    if(n.kind === "area"){
+      const c = PLC[n.color] || PLC.blue;
+      return `<div class="plpin area${cls}" data-i="${i}" style="${pos};--c:${c};--cb:${c}38">
+                <span>${esc(n.label)}</span><i class="plh"></i></div>`;
+    }
+    const lab = locOf(n.ref).label;
+    return `<div class="plpin cab${cls}" data-i="${i}" style="${pos}">${esc(n.ref)}${
+              lab ? `<small>${esc(lab)}</small>` : ""}<i class="plh"></i></div>`;
+  }).join("") + scale;
+  st.querySelectorAll(".plpin").forEach(el => {
+    const i = +el.dataset.i;
+    if(pl.edit){
+      el.onpointerdown = e => plPinStart(e, i, e.target.classList.contains("plh") ? "size" : "move");
+    } else if(p.pins[i].kind === "cabinet"){
+      el.onclick = () => plOpen(p.pins[i].ref);
+    }
+  });
+  st.onpointerdown = pl.edit ? (e => { if(e.target === st && pl.sel !== null){ pl.sel = null; plStage(); plSelPanel(); } }) : null;
+  const cabs = p.pins.filter(n => n.kind === "cabinet").length, areas = p.pins.length - cabs;
+  $("#plNote").textContent = p.pins.length
+    ? `${cabs} cabinet${cabs === 1 ? "" : "s"}${areas ? ` · ${areas} labelled area${areas === 1 ? "" : "s"}` : ""}`
+    : "Nothing on this map yet. Tap Arrange.";
+  $("#plZoom").textContent = pl.zoom ? "🔍 Fit" : "🔍 Zoom";
+}
+
+function plTray(){
+  const p = plCur(); if(!p) return;
+  const here = new Set(p.pins.filter(n => n.kind === "cabinet").map(n => n.ref));
+  const rest = pl.locs.filter(l => !here.has(l.id));
+  $("#plTray").innerHTML = rest.length ? rest.map(l => {
+      const w = plWhereLocal(l.id);
+      return `<span class="dchip" data-ref="${esc(l.id)}"><b>${esc(l.id)}</b>${
+        l.label ? `<i>${esc(l.label)}</i>` : ""}${w ? `<i>· on ${esc(w.place)}</i>` : ""}</span>`;
+    }).join("")
+    : `<span class="hint">${pl.locs.length ? "Everything is on this map." : "No cabinets yet. Add one under ⚙︎ Settings."}</span>`;
+  $("#plTray").querySelectorAll(".dchip").forEach(el => el.onpointerdown = e => plTrayStart(e, el.dataset.ref));
+}
+
+function plSelPanel(){
+  const p = plCur(), box = $("#plSel"), n = p && pl.edit && pl.sel !== null ? p.pins[pl.sel] : null;
+  if(!n){ box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "";
+  if(n.kind === "area"){
+    box.innerHTML = `<label for="plLabel">Label for this area</label>
+      <input id="plLabel" maxlength="40" value="${esc(n.label)}" placeholder="North wall, Under the bench, Shelf 2…">
+      <div class="pldots">${Object.keys(PLC).map(k =>
+        `<button data-c="${k}" class="${n.color === k ? "on" : ""}" style="--c:${PLC[k]}" aria-label="${k}"></button>`).join("")}</div>
+      <div class="plbtns"><button class="ghost" id="plRemove">Remove this area</button></div>`;
+    $("#plLabel").oninput = e => {
+      const v = e.target.value.replace(/\s+/g, " ").trim();
+      if(!v) return;                       // an area always keeps a label
+      n.label = v;
+      const s = $("#plStage").querySelector(`.plpin[data-i="${pl.sel}"] span`); if(s) s.textContent = v;
+      plSaveSoon();
+    };
+    box.querySelectorAll(".pldots button").forEach(b => b.onclick = () => { n.color = b.dataset.c; plStage(); plSelPanel(); plSaveSoon(); });
+  } else {
+    box.innerHTML = `<div class="hint" style="margin-top:8px"><b>${esc(n.ref)}</b> — drag it to move, drag its white corner to resize.</div>
+      <div class="plbtns"><button class="ghost" id="plRemove">Take ${esc(n.ref)} off this map</button></div>`;
+  }
+  $("#plRemove").onclick = () => { p.pins.splice(pl.sel, 1); pl.sel = null; plStage(); plTray(); plSelPanel(); plSaveSoon(); };
+}
+
+// Moving and resizing a pin that is already on the map: it follows the finger directly.
+function plPinStart(e, i, how){
+  if(plDrag) return;
+  e.preventDefault(); e.stopPropagation();
+  const n = plCur().pins[i];
+  plDrag = {kind: "pin", i, how, n, n0: {x: n.x, y: n.y, w: n.w, h: n.h}, x0: e.clientX, y0: e.clientY,
+            r: $("#plStage").getBoundingClientRect(), moved: false,
+            el: $("#plStage").querySelector(`.plpin[data-i="${i}"]`)};
+  window.addEventListener("pointermove", plMove);
+  window.addEventListener("pointerup", plEnd);
+  window.addEventListener("pointercancel", plEnd);
+}
+// Dragging a cabinet out of the tray: a ghost follows the finger until it is dropped.
+function plTrayStart(e, ref){
+  if(plDrag) return;
+  e.preventDefault();
+  const p = plCur(), r = $("#plStage").getBoundingClientRect();
+  const w = 0.16, h = plClamp(0.7 * w * p.aspect, 0.03, 0.5);
+  const g = document.createElement("div");
+  g.className = "plghost"; g.textContent = ref;
+  g.style.width = w * r.width + "px"; g.style.height = h * r.height + "px"; g.style.display = "none";
+  document.body.appendChild(g);
+  plDrag = {kind: "tray", ref, w, h, g, x0: e.clientX, y0: e.clientY, moved: false, at: null};
+  window.addEventListener("pointermove", plMove);
+  window.addEventListener("pointerup", plEnd);
+  window.addEventListener("pointercancel", plEnd);
+}
+function plMove(e){
+  const d = plDrag; if(!d) return;
+  if(Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6) d.moved = true;
+  if(d.kind === "pin"){
+    if(!d.moved) return;
+    const dx = (e.clientX - d.x0) / d.r.width, dy = (e.clientY - d.y0) / d.r.height, n = d.n;
+    if(d.how === "move"){
+      n.x = plClamp(d.n0.x + dx, 0, 1 - n.w); n.y = plClamp(d.n0.y + dy, 0, 1 - n.h);
+    } else {
+      n.w = plClamp(d.n0.w + dx, 0.04, 1 - n.x); n.h = plClamp(d.n0.h + dy, 0.03, 1 - n.y);
+    }
+    if(d.el){ d.el.style.left = plPct(n.x); d.el.style.top = plPct(n.y); d.el.style.width = plPct(n.w); d.el.style.height = plPct(n.h); }
+    return;
+  }
+  const r = $("#plStage").getBoundingClientRect();        // fresh: the page may have scrolled
+  const gw = d.w * r.width, gh = d.h * r.height;
+  d.g.style.width = gw + "px"; d.g.style.height = gh + "px";
+  d.g.style.left = e.clientX - gw / 2 + "px"; d.g.style.top = e.clientY - gh / 2 + "px";
+  d.g.style.display = d.moved ? "" : "none";
+  const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  d.at = inside ? {x: plClamp((e.clientX - r.left) / r.width - d.w / 2, 0, 1 - d.w),
+                   y: plClamp((e.clientY - r.top) / r.height - d.h / 2, 0, 1 - d.h)} : null;
+  d.g.classList.toggle("bad", !inside);
+}
+function plEnd(){
+  const d = plDrag; if(!d) return;
+  plDrag = null;
+  window.removeEventListener("pointermove", plMove);
+  window.removeEventListener("pointerup", plEnd);
+  window.removeEventListener("pointercancel", plEnd);
+  const p = plCur();
+  if(d.kind === "pin"){
+    if(d.moved){ pl.sel = d.i; plSaveSoon(); }
+    else pl.sel = pl.sel === d.i ? null : d.i;            // a tap: select or unselect
+    plStage(); plSelPanel(); return;
+  }
+  d.g.remove();
+  // A tap on the chip drops it in the middle; a drag that ends off the map does nothing.
+  const at = d.moved ? d.at : {x: 0.5 - d.w / 2, y: 0.5 - d.h / 2};
+  if(!at){ toast("Drop it on the map", true); return; }
+  for(const o of pl.places) if(o !== p)                    // a cabinet stands in one place
+    o.pins = o.pins.filter(n => !(n.kind === "cabinet" && n.ref === d.ref));
+  p.pins.push({kind: "cabinet", ref: d.ref, x: at.x, y: at.y, w: d.w, h: d.h});
+  pl.sel = p.pins.length - 1;
+  plStage(); plTray(); plSelPanel(); plSaveSoon();
+}
+
+function plSaveSoon(){
+  clearTimeout(pl.saveT);
+  const id = pl.cur;
+  pl.saveT = setTimeout(() => plSaveNow(id), 450);
+}
+async function plSaveNow(id){
+  clearTimeout(pl.saveT); pl.saveT = null;
+  const p = pl.places.find(x => x.id === id); if(!p) return;
+  const r = await postJ("/api/place", {action: "pins", id, pins: p.pins});
+  if(!r || !r.ok){
+    toast("Not saved: " + ((r && r.error) || "no answer from the server"), true);
+    loadPlaces();                                          // show what is really stored
+    return;
+  }
+  (r.moved || []).forEach(m => toast(`${m.ref} moved here from ${m.was_in}`));
+  if(pl.cur === id) $("#plNote").textContent = "Saved ✓";
+}
+
+function plOpen(ref){
+  // A cabinet with drawers opens its drawer map; a tote or a loose location opens itself.
+  const tab = [...$("#wallTabs").querySelectorAll("button")].find(b => b.dataset.cab === ref);
+  if(tab){ wallMap(ref); $("#wallMapWrap").scrollIntoView({behavior: "smooth", block: "center"}); }
+  else openDrawer(ref);
+}
+async function plShow(ref){
+  // "Show me where it is": open the map that cabinet is on and make it flash.
+  if(!pl.places.length) await loadPlaces();
+  const w = plWhereLocal(ref); if(!w){ toast(ref + " is not on a map yet"); return; }
+  if(pl.saveT) await plSaveNow(pl.cur);
+  pl.cur = w.place_id; pl.mode = null; pl.edit = false; pl.sel = null; pl.flash = ref;
+  plRender();
+  $("#plCard").scrollIntoView({behavior: "smooth", block: "start"});
+  setTimeout(() => { if(pl.flash === ref){ pl.flash = null; if(!pl.edit) plStage(); } }, 4800);
+}
+
+// ── making a map, and giving one a new picture ──
+function plNewOpen(forId){
+  pl.mode = "new"; pl.picFor = forId; pl.edit = false; pl.sel = null; pl.scan = null;
+  if(!forId){ $("#plName").value = ""; }
+  plRender();
+  if(!forId) $("#plName").focus();
+}
+function plNewReady(){
+  if(pl.picFor) return true;
+  if($("#plName").value.trim()) return true;
+  toast("Give it a name first", true); $("#plName").focus(); return false;
+}
+async function plSavePlace(extra){
+  const body = Object.assign({action: "save"},
+    pl.picFor ? {id: pl.picFor} : {name: $("#plName").value.trim(), kind: $("#plKind").value}, extra);
+  const r = await postJ("/api/place", body);
+  if(!r || !r.ok){ toast((r && r.error) || "could not save the map", true); return false; }
+  pl.cur = r.id; pl.mode = null; pl.picFor = null; pl.scan = null; pl.edit = true; pl.sel = null;
+  try{ localStorage.setItem("ck_place", pl.cur); }catch(e){}
+  await loadPlaces();
+  toast(r.new ? `${r.name} added. Now drag your cabinets onto it.` : "Picture changed");
+  return true;
+}
+$("#plFromBlank").onclick = () => {
+  if(!plNewReady()) return;
+  if(pl.picFor) plSavePlace({clear_image: true, span_m: ""});
+  else plSavePlace({aspect: PL_ASPECT[$("#plKind").value] || 1.4});
+};
+$("#plFromPhoto").onclick = () => { if(plNewReady()) $("#plPhotoFile").click(); };
+$("#plFromScan").onclick = () => { if(plNewReady()) $("#plScanFile").click(); };
+$("#plNewCancel").onclick = () => { pl.mode = null; pl.picFor = null; plRender(); };
+$("#plPhotoFile").onchange = e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if(!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    URL.revokeObjectURL(url);
+    let a = im.naturalWidth / im.naturalHeight;
+    if(!(a >= 0.2 && a <= 5)){ toast("That picture is too long and thin for a map", true); return; }
+    const k = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+    cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
+    plSavePlace({image: cv.toDataURL("image/jpeg", 0.85), aspect: cv.width / cv.height, span_m: ""});
+  };
+  im.onerror = () => { URL.revokeObjectURL(url); toast("That file is not a picture the phone can open", true); };
+  im.src = url;
+};
+$("#plScanFile").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if(!f) return;
+  if(f.size > 300 * 1024 * 1024){ toast("That scan is over 300 MB. Export a smaller one (lower detail)", true); return; }
+  toast("Reading the scan…");
+  await new Promise(r => setTimeout(r, 30));               // let the toast paint first
+  try{
+    const pts = scanRead(f.name, await f.arrayBuffer());
+    const b = scanBounds(pts);
+    // First guess: flatten the scan along its SHORTEST side. For a room that is its
+    // height (a view from above); for a wall or shelf it is its depth (a view from the
+    // front). Only a guess: all three views are shown and one tap picks another.
+    const spans = [0, 1, 2].map(a => b.hi[a] - b.lo[a]);
+    const drop = [0, 1, 2].sort((p, q) => spans[p] - spans[q])[0];
+    const kind = pl.picFor ? (plCur() || {}).kind : $("#plKind").value;
+    pl.scan = {pts, b, n: pts.length / 3, drop, turn: 0, mirror: false, name: f.name, band: kind === "room"};
+    $("#plBand").checked = pl.scan.band;
+    pl.mode = "scan"; plRender(); plScanDraw();
+  }catch(err){
+    toast(err && err.message ? err.message : "could not read that scan", true);
+  }
+};
+function plScanDraw(){
+  const s = pl.scan; if(!s) return;
+  const box = $("#plViews"); box.innerHTML = "";
+  [0, 1, 2].forEach(drop => {
+    const cv = document.createElement("canvas");
+    try{ scanPaint(scanGrid(s.pts, s.b, drop, drop === s.drop ? s.turn : 0, drop === s.drop && s.mirror, 260, s.band), cv); }
+    catch(err){ cv.width = 260; cv.height = 120; }
+    cv.className = drop === s.drop ? "on" : "";
+    cv.onclick = () => { s.drop = drop; s.turn = 0; s.mirror = false; plScanDraw(); };
+    box.appendChild(cv);
+  });
+  let info = `${s.n.toLocaleString()} points read from ${s.name}.`;
+  try{
+    const g = scanGrid(s.pts, s.b, s.drop, s.turn, s.mirror, 64);
+    const hgt = g.span / g.aspect;
+    info += ` This view is about ${g.span.toFixed(1)} m wide and ${hgt.toFixed(1)} m ${(pl.picFor ? (plCur() || {}).kind : $("#plKind").value) === "room" ? "deep" : "high"}.`;
+    if(!(g.aspect >= 0.2 && g.aspect <= 5)) info += " It is too long and thin to use: pick another view.";
+  }catch(err){ info += " This view is flat: pick another one."; }
+  $("#plScanInfo").textContent = info;
+}
+$("#plTurn").onclick = () => { if(pl.scan){ pl.scan.turn = (pl.scan.turn + 1) & 3; plScanDraw(); } };
+$("#plMirror").onclick = () => { if(pl.scan){ pl.scan.mirror = !pl.scan.mirror; plScanDraw(); } };
+$("#plBand").onchange = e => { if(pl.scan){ pl.scan.band = e.target.checked; plScanDraw(); } };
+$("#plScanCancel").onclick = () => { pl.scan = null; pl.mode = "new"; plRender(); };
+$("#plUseView").onclick = async () => {
+  const s = pl.scan; if(!s) return;
+  let g;
+  try{ g = scanGrid(s.pts, s.b, s.drop, s.turn, s.mirror, 1500, s.band); }
+  catch(err){ toast("That view is flat: pick another one", true); return; }
+  if(!(g.aspect >= 0.2 && g.aspect <= 5)){ toast("That view is too long and thin: pick another one", true); return; }
+  const cv = scanPaint(g, document.createElement("canvas"));
+  await plSavePlace({image: cv.toDataURL("image/jpeg", 0.82), aspect: g.aspect, span_m: +g.span.toFixed(3)});
+};
+
+// ── arranging ──
+$("#plEdit").onclick = async () => {
+  if(pl.edit && pl.saveT) await plSaveNow(pl.cur);
+  pl.edit = !pl.edit; pl.sel = null; plRender();
+};
+$("#plZoom").onclick = () => { pl.zoom = !pl.zoom; plStage(); };
+$("#plAddArea").onclick = () => {
+  const p = plCur(); if(!p) return;
+  // No pop-up question: the area appears at once with its label box open, ready to type.
+  const used = p.pins.filter(n => n.kind === "area").length, keys = Object.keys(PLC);
+  const label = "Area " + (used + 1);
+  // New areas go UNDER the list's cabinets so a cabinet is never hidden behind one.
+  p.pins.unshift({kind: "area", label, color: keys[used % keys.length],
+                  x: 0.08 + 0.04 * (used % 5), y: 0.08 + 0.04 * (used % 5), w: 0.42, h: plClamp(0.3 * p.aspect, 0.12, 0.5)});
+  pl.sel = 0; plStage(); plSelPanel(); plSaveSoon();
+  const box = $("#plLabel"); if(box){ box.focus(); box.select(); }
+};
+$("#plNewPic").onclick = () => plNewOpen(pl.cur);
+$("#plRename").onclick = async () => {
+  const p = plCur(); if(!p) return;
+  const name = (prompt("Name of this map", p.name) || "").trim();
+  if(!name || name === p.name) return;
+  const r = await postJ("/api/place", {action: "save", id: p.id, name});
+  if(!r || !r.ok){ toast((r && r.error) || "could not rename", true); return; }
+  await loadPlaces();
+};
+$("#plDelete").onclick = async () => {
+  const p = plCur(); if(!p) return;
+  if(!confirm(`Delete the map "${p.name}"? The cabinets and everything in them stay; only the map goes.`)) return;
+  clearTimeout(pl.saveT); pl.saveT = null;
+  const r = await postJ("/api/place", {action: "delete", id: p.id});
+  if(!r || !r.ok){ toast((r && r.error) || "could not delete", true); return; }
+  pl.cur = null; pl.edit = false; pl.sel = null;
+  await loadPlaces();
+};
 
 // ── the drawer sheet ─────────────────────────────────────────────────────────
 // bin === null means "the receiving queue with no drawer chosen yet" — you can still
@@ -2474,8 +3293,21 @@ async function openDrawer(bin, fromStow){
   $("#dbQ").value = "";
   $("#drawerbox").classList.add("on");
   $("#dbContents").innerHTML = "";
+  $("#dbWhere").style.display = "none";
   if(bin){
     const d = await j("/api/drawer?id=" + encodeURIComponent(bin));
+    // Where it physically is, when its cabinet is pinned on a map of the room.
+    if(d.where){
+      const w = d.where, el = $("#dbWhere");
+      el.innerHTML = `📍 ${esc(w.place)}${w.area ? " · " + esc(w.area) : ""} · <a href="#" id="dbWhereGo">show on the map</a>`;
+      el.style.display = "";
+      $("#dbWhereGo").onclick = ev => {
+        ev.preventDefault();
+        $("#drawerbox").classList.remove("on");
+        showView("wall");
+        plShow(w.cabinet);
+      };
+    }
     // Each item already carries its last purchase and buy-again links from the server —
     // show them here so tapping a drawer answers "what did this cost, when did I last buy
     // it, how many per pack, and where do I get more" without leaving the wall.
