@@ -1066,6 +1066,27 @@ def api_add_cabinet(body):
     c = con()
     if c.execute("SELECT 1 FROM bins WHERE id=? OR id LIKE ?", (cab, cab + "-%")).fetchone():
         return {"ok": False, "error": f"{cab} is already in use"}
+    note = " ".join(str(body.get("source_note") or "").split())[:140]
+    if body.get("single"):
+        # ONE container with no drawers inside it: a tote, a box, a loose bin. Parts are
+        # stowed straight into it and it gets one tag. These were only ever made by hand
+        # in the database, so the app could hold a tote but never create one.
+        kind = (body.get("kind") or "bin").strip().lower()
+        if kind not in SINGLE_KINDS:
+            return {"ok": False, "error": "a single container is a tote, a box or a bin"}
+        label = (body.get("label") or "").strip() or SINGLE_KINDS[kind]
+        if body.get("dry_run"):
+            return {"ok": True, "dry_run": True, "id": cab, "label": label, "drawers": 0,
+                    "single": True, "kind": kind}
+        c.execute("INSERT INTO bins (id, label, size_class, location, parent_bin_id) "
+                  "VALUES (?,?,?,?,NULL)",
+                  (cab, label[:60], kind, (body.get("location") or "").strip() or None))
+        c.execute("INSERT INTO events (ts, kind, bin_id, actor, detail) VALUES (?,?,?,?,?)",
+                  (now(), "edit", cab, actor_of(body),
+                   (f"{kind} added: {label}" + ("; " + note if note else ""))[:300]))
+        c.commit()
+        return {"ok": True, "id": cab, "label": label, "drawers": 0, "single": True,
+                "kind": kind, "model": None, "saved_design": None}
     try:
         if model:
             d = _design(c, model)
@@ -1148,10 +1169,54 @@ def api_add_cabinet(body):
                           "VALUES (?,?,?,?)", (f"{cab}-{n:02d}", f"{cab}-{n:02d}",
                                                f"{prefix}-{kind}", cab))
     c.execute("INSERT INTO events (ts, kind, bin_id, actor, detail) VALUES (?,?,?,?,?)",
-              (now(), "edit", cab, actor_of(body), f"cabinet added: {label} ({n} drawers)"))
+              (now(), "edit", cab, actor_of(body),
+               (f"cabinet added: {label} ({n} drawers)" + ("; " + note if note else ""))[:300]))
     c.commit()
     return {"ok": True, "id": cab, "label": label, "drawers": n, "model": model,
             "saved_design": model if save_as else None}
+
+
+SINGLE_KINDS = {"tote": "Tote", "box": "Box", "bin": "Bin"}
+
+# Words that mark a purchase as something parts are KEPT IN. Whole words only, so "cabin"
+# or "robin" do not match; the list is offered to a person who picks, never applied.
+STORAGE_WORDS = {"organizer", "organizers", "organiser", "drawer", "drawers", "cabinet",
+                 "cabinets", "storage", "tote", "totes", "bin", "bins", "shelf", "shelves",
+                 "shelving", "rack", "container", "containers", "pegboard",
+                 "gridfinity", "crate", "crates"}
+
+
+def api_storage_purchases(q):
+    """Purchases that look like storage, newest first: "is the cabinet you are adding one
+    of these?" With `q`, every purchase is searched instead. `orders_loaded` is the number
+    of bought lines on file at all, so the app can tell "nothing matched" from "no order
+    history has been loaded". Read only."""
+    text = (q.get("q") or [""])[0].strip().lower()
+    c = con()
+    rows = c.execute(
+        """SELECT l.id, l.mpn_text, l.qty, l.code, l.code_kind,
+                  o.order_date, o.order_no, o.source, o.vendor_raw
+             FROM order_lines l JOIN orders o ON o.id = l.order_id
+            WHERE o.checked_out = 1
+              AND (l.line_state IS NULL OR l.line_state <> 'cancelled')
+            ORDER BY COALESCE(o.order_date, '') DESC, l.id DESC""").fetchall()
+    want = [w for w in re.split(r"[^a-z0-9]+", text) if w]
+    out = []
+    for r in rows:
+        title = (r["mpn_text"] or "").lower()
+        if want:
+            hit = all(w in title for w in want)
+        else:
+            hit = bool(STORAGE_WORDS & set(re.split(r"[^a-z0-9]+", title)))
+        if not hit:
+            continue
+        url, exact = _pool_link(r["code"], r["code_kind"], r["source"], r["mpn_text"])
+        out.append({"line_id": r["id"], "description": r["mpn_text"],
+                    "order_date": r["order_date"], "order_no": r["order_no"],
+                    "qty": r["qty"], "vendor": r["vendor_raw"] or r["source"],
+                    "url": url, "url_exact": bool(exact)})
+    return {"ok": True, "query": text, "orders_loaded": len(rows), "count": len(out),
+            "purchases": out[:30]}
 
 
 CALIB = {}          # cabinet -> [{bin, row, col, pan, tilt}], in-memory until solved
@@ -4053,7 +4118,8 @@ GET_ROUTES  = {"/api/bins": api_bins, "/api/lookup": api_lookup,
                "/api/pulse": api_pulse, "/api/purchases": api_purchases, "/api/identify": api_identify,
                "/api/item_photos": api_item_photos, "/api/items": api_items, "/api/part": api_part, "/api/project": api_project,
                "/api/name_proposals": api_name_proposals,
-               "/api/recent_purchases": api_recent_purchases}
+               "/api/recent_purchases": api_recent_purchases,
+               "/api/storage_purchases": api_storage_purchases}
 POST_ROUTES = {"/api/stow": api_stow, "/api/photo": api_photo,
                "/api/rebuild_usage": api_rebuild_usage,
                "/api/bin": api_add_bin, "/api/library": api_library_post,

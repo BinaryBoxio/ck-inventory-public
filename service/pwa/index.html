@@ -77,6 +77,26 @@ textarea{font:inherit;width:100%;border-radius:10px;border:1px solid var(--rule)
 .lay-prev div{border:1px solid var(--rule);border-radius:4px;background:var(--surface);font-size:.7em;text-align:center;padding:2px 0}
 .bad-msg{color:#c0392b}
 /* cabinet designer */
+/* add new storage: a sheet from the bottom on a phone, a centred window on a desktop */
+#addBox{position:fixed;inset:0;background:#000a;display:none;z-index:60;align-items:flex-end}
+#addBox.on{display:flex}
+#addBox .sheet{background:var(--surface);width:100%;max-height:94vh;overflow:auto;
+  border-radius:16px 16px 0 0;padding:16px 16px 28px;border-top:1px solid var(--rule)}
+#addBox h3{margin:0;font-size:17px;color:var(--good)}
+@media(min-width:760px){
+  #addBox{align-items:center;justify-content:center}
+  #addBox .sheet{max-width:780px;border-radius:16px;border:1px solid var(--rule)}
+}
+.abtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px;margin-top:12px}
+.abTile{text-align:left;padding:13px 12px;border:1px solid var(--rule);border-radius:12px;
+  background:var(--surface-2);color:var(--ink);font-size:14.5px;font-weight:600;line-height:1.3}
+.abTile span{display:block;font-weight:400;font-size:12.5px;color:var(--muted);margin-top:4px}
+.abTile .ic{font-size:22px;margin:0 0 4px}
+#abGridCells{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:10px;
+  touch-action:none;user-select:none;-webkit-user-select:none;max-width:420px}
+#abGridCells div{aspect-ratio:1;border:1px solid var(--rule);border-radius:4px;background:var(--surface-2)}
+#abGridCells div.on{background:var(--good);border-color:var(--good)}
+#abShotPrev img{max-width:160px;max-height:160px;border-radius:10px;margin-top:8px;display:block}
 .des-size{display:flex;gap:8px}
 .des-size label{flex:1;margin-top:6px}
 .des-lib{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
@@ -556,6 +576,7 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
   <div class="card">
     <div class="prow" style="margin-top:0">
       <div><b>The wall</b><div class="hint">tap a drawer to see it or fill it</div></div>
+      <button class="ghost" id="wallAddBtn" style="width:auto;padding:9px 13px">＋ Add storage</button>
       <button class="ghost" id="queueBtn" style="width:auto;padding:9px 13px">Awaiting a bin</button>
       <button class="ghost" id="cabTagBtn" style="width:auto;padding:9px 13px"
               title="print a tag for the cabinet itself">🏷 Cabinet tag</button>
@@ -583,12 +604,16 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
   <div id="setGroups"></div>
 
   <div class="card set-card">
-    <h3>Cabinets</h3>
+    <h3>Cabinets, bins and totes</h3>
     <div id="cabList" class="hint"></div>
-    <label for="cabId">New cabinet id</label>
+    <button id="setAddBtn" class="ghost">＋ Add new storage</button>
+    <div id="desDesigns" class="hint"></div>
+  </div>
+
+<div id="cabFormSrc" style="display:none">
+    <select id="cabModel" style="display:none"></select>
+    <label for="cabId">Its id <span class="hint">(printed on its tag; suggested for you)</span></label>
     <input id="cabId" placeholder="C1" maxlength="12" autocapitalize="characters">
-    <label for="cabModel">What it is</label>
-    <select id="cabModel"></select>
     <div id="cabDesRow" style="display:none">
       <p class="hint">Enter the cabinet's inside size, add the drawer and bin sizes it holds,
         then drag them onto the cabinet. They snap to the edges and to each other. Tap a
@@ -622,31 +647,46 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
       <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0">
         <input type="checkbox" id="desSave" checked style="width:auto;margin:0">
         Save this design to my library (uses the name below)</label>
-      <div id="desDesigns" class="hint"></div>
     </div>
     <div id="cabAiRow" style="display:none">
-      <p class="hint">Take a photo of the cabinet's front, or pick its product picture, or
-        paste the link to where you bought it. The AI counts the drawers; you check the rows
-        before anything is added.</p>
-      <input id="cabPhoto" type="file" accept="image/*">
-      <input id="cabUrl" type="url" inputmode="url" placeholder="or paste a product link">
-      <button id="cabRead" class="ghost">Read the layout</button>
+      <div id="cabAiSrc">
+        <p class="hint">Take a photo of the front, or pick its product picture, or paste the
+          link to where you bought it. The AI counts the drawers; you check the rows before
+          anything is added.</p>
+        <button id="cabCam" class="ghost">📷 Take a photo</button>
+        <input id="cabCamIn" type="file" accept="image/*" capture="environment" hidden>
+        <div id="abShotPrev"></div>
+        <label for="cabPhoto">or pick a picture you already have</label>
+        <input id="cabPhoto" type="file" accept="image/*">
+        <input id="cabUrl" type="url" inputmode="url" placeholder="or paste a product link">
+        <button id="cabRead" class="ghost">Read the layout</button>
+      </div>
       <label for="cabLayout">Drawer rows, top to bottom</label>
       <textarea id="cabLayout" rows="6" placeholder="6 small&#10;1 large, 4 small, 1 large&#10;3 large @1.7&#10;large = 2 wide"></textarea>
       <div class="hint">One line per row. "@1.7" = that row is 1.7 small drawers tall.
         "large = 2 wide" = a large drawer is two small ones wide.</div>
       <div id="cabPreview"></div>
       <button id="cabToDes" class="ghost" style="display:none">Fix it in the designer</button>
+      <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0">
+        <input type="checkbox" id="cabKeep" checked style="width:auto;margin:0">
+        Keep this design in my library, so the next one like it is one tap</label>
     </div>
     <div id="cabCountRow" style="display:none">
       <label for="cabCount">How many drawers</label>
       <input id="cabCount" type="number" min="1" max="200" inputmode="numeric">
     </div>
+    <div id="cabSingleRow" style="display:none">
+      <p class="hint">One container with no drawers inside it. Parts go straight into it and
+        it gets one tag.</p>
+      <label for="cabKind">What it is</label>
+      <select id="cabKind"><option value="tote">Tote</option><option value="box">Box</option>
+        <option value="bin">Bin</option></select>
+    </div>
     <label for="cabLabel">Name (optional)</label>
     <input id="cabLabel" placeholder="Bench wall, left">
-    <button id="cabAdd" class="ghost">Add cabinet</button>
+    <button id="cabAdd" style="background:var(--good);color:#04130a;font-weight:700">✓ Add it</button>
     <div id="cabMsg" class="hint"></div>
-  </div>
+</div>
 
   <div class="card set-card">
     <h3>Amazon purchases</h3>
@@ -722,7 +762,8 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
   </div>
 
   <div class="card">
-    <label>Pick the drawer</label>
+    <div class="prow" style="margin-top:0"><label style="margin:0">Pick the drawer</label>
+      <button class="ghost" id="stowAddBtn" style="width:auto;padding:6px 11px;font-size:13px">＋ Add storage</button></div>
     <div id="cabTabs" class="cabtabs"></div>
     <div id="mapWrap"><div id="map"></div></div>
     <div id="mapNote" class="hint" style="margin-top:8px"></div>
@@ -758,6 +799,40 @@ li span{font-variant-numeric:tabular-nums;white-space:nowrap}
     <ul id="recent"></ul>
   </div>
 </main>
+
+<div id="addBox"><div class="sheet">
+  <div class="prow" style="margin-top:0">
+    <h3 id="abTitle">Add new storage</h3>
+    <button class="ghost" id="abClose" style="width:auto;padding:7px 12px">✕ Close</button>
+  </div>
+  <div id="abPick">
+    <p class="hint" style="margin-top:8px">A cabinet of drawers, a rack of bins, or one tote. Pick how you want to describe it. Nothing is added until you tap the green button at the end.</p>
+    <div id="abTiles" class="abtiles"></div>
+  </div>
+  <div id="abOrders" style="display:none">
+    <button class="ghost" data-abback style="width:auto;padding:7px 12px;margin-top:8px">‹ Back</button>
+    <label for="abOrdQ" style="margin-top:10px">Is it one of these? <span class="hint">storage you bought, newest first</span></label>
+    <input id="abOrdQ" placeholder="search all your orders: akro, tote, organizer…">
+    <div id="abOrdMsg" class="hint"></div>
+    <div id="abOrdList"></div>
+  </div>
+  <div id="abGrid" style="display:none">
+    <button class="ghost" data-abback style="width:auto;padding:7px 12px;margin-top:8px">‹ Back</button>
+    <p class="hint" style="margin-top:10px">Drag from the top-left corner to mark how many drawers go across and down, the way you insert a table. Or type the two numbers.</p>
+    <div id="abGridCells"></div>
+    <div id="abGridSay" class="hint" style="margin-top:8px"></div>
+    <div class="des-size">
+      <label>Across <input id="abGridC" type="number" min="1" max="30" inputmode="numeric"></label>
+      <label>Down <input id="abGridR" type="number" min="1" max="40" inputmode="numeric"></label>
+    </div>
+    <button id="abGridUse" class="ghost">Use this grid</button>
+  </div>
+  <div id="abForm" style="display:none">
+    <button class="ghost" data-abback style="width:auto;padding:7px 12px;margin-top:8px">‹ Back</button>
+    <div id="abFormSlot"></div>
+    <button id="abDone" class="ghost" style="display:none">Show it on the wall</button>
+  </div>
+</div></div>
 
 <div id="drawerbox"><div class="sheet">
   <h3 id="dbTitle">Drawer</h3>
@@ -2223,17 +2298,19 @@ async function loadCabinets(){
   const [b, lib] = await Promise.all([j("/api/bins"), j("/api/library")]);
   desLib = (lib && lib.blocks) ? lib : {blocks: [], designs: []};
   const cabs = (b && b.cabinets) || [];
+  cabIds = cabs.map(c => c.id);
   const n = {};
   ((b && b.drawers) || []).forEach(d => n[d.parent_bin_id] = (n[d.parent_bin_id] || 0) + 1);
   $("#cabList").innerHTML = cabs.length
     ? "You have: " + cabs.map(c => `<b>${esc(c.id)}</b> ${esc(c.label || "")} (${n[c.id] || 0})`).join(" · ")
-    : "No cabinets yet. Add the first one below.";
+    : "No cabinets yet. Add the first one with the button below.";
   const keep = $("#cabModel").value;
   $("#cabModel").innerHTML = desLib.designs.map(x =>
       `<option value="${esc(x.id)}">${esc(x.name)} (${x.drawers} drawers)</option>`).join("")
     + `<option value="_design">Draw a new one: drag and drop drawers</option>`
     + `<option value="_ai">From a photo or product link</option>`
-    + `<option value="_count">Just a number of identical drawers</option>`;
+    + `<option value="_count">Just a number of identical drawers</option>`
+    + `<option value="_single">One bin or tote</option>`;
   if(keep && [...$("#cabModel").options].some(o => o.value === keep)) $("#cabModel").value = keep;
   else if(!desLib.designs.length) $("#cabModel").value = "_design";
   $("#cabModel").onchange = ()=>{
@@ -2241,6 +2318,7 @@ async function loadCabinets(){
     $("#cabCountRow").style.display = v === "_count" ? "" : "none";
     $("#cabAiRow").style.display = v === "_ai" ? "" : "none";
     $("#cabDesRow").style.display = v === "_design" ? "" : "none";
+    $("#cabSingleRow").style.display = v === "_single" ? "" : "none";
     if(v === "_design") desRender();
   };
   $("#cabModel").onchange();
@@ -2463,6 +2541,10 @@ function cabBody(extra){
     model: m.startsWith("_") ? "" : m,
     drawers: m === "_count" ? $("#cabCount").value : "",
     layout_text: m === "_ai" ? $("#cabLayout").value : ""};
+  if(abNote) b.source_note = abNote;
+  if(m === "_single"){ b.single = true; b.kind = $("#cabKind").value; }
+  if(m === "_ai" && $("#cabKeep").checked)
+    b.save_design = b.label || ("Cabinet " + b.id.toUpperCase());
   if(m === "_design"){
     b.layout = {v: 2, unit: des.unit, w: des.w, h: des.h,
                 blocks: des.blocks.map(({x, y, w, h, type}) => ({x, y, w, h, type}))};
@@ -2491,8 +2573,8 @@ function drawLayoutPreview(){
 }
 $("#cabLayout").oninput = drawLayoutPreview;
 $("#cabRead").onclick = async ()=>{
-  const f = $("#cabPhoto").files[0], url = $("#cabUrl").value.trim();
-  if(!f && !url){ setMsg($("#cabMsg"), false, "Add a photo or a product link first."); return; }
+  const f = abShot || $("#cabPhoto").files[0], url = $("#cabUrl").value.trim();
+  if(!f && !url){ setMsg($("#cabMsg"), false, "Take a photo, pick a picture, or paste a product link first."); return; }
   setMsg($("#cabMsg"), true, "Reading the cabinet… (can take half a minute)");
   let images = [];
   try { if(f) images = [await shrinkImage(f, 1600)]; }
@@ -2508,7 +2590,7 @@ $("#cabRead").onclick = async ()=>{
   setMsg($("#cabMsg"), !r.warning,
     `Read ${r.drawers} drawers (${r.small} small, ${r.large} large). ` +
     (r.warning ? r.warning + ". " : "") + (r.notes ? "Note: " + r.notes + ". " : "") +
-    "Check the rows against the real thing, fix any line, then Add cabinet.");
+    "Check the rows against the real thing, fix any line, then tap the green button.");
 };
 // The AI's rows, opened as blocks: one small drawer = 1 x 1. Set real sizes if you like.
 $("#cabToDes").onclick = ()=>{
@@ -2522,14 +2604,168 @@ $("#cabAdd").onclick = async ()=>{
   const r = await j("/api/cabinet", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify(cabBody())});
   if(r && r.ok){
-    setMsg($("#cabMsg"), true, `Added ${r.id} with ${r.drawers} drawers.` +
-      (r.saved_design ? " The design is in your library for next time." : ""));
+    setMsg($("#cabMsg"), true, (r.single ? `Added ${r.id}: ${r.label}.`
+                                          : `Added ${r.id} with ${r.drawers} drawers.`) +
+      (r.saved_design ? " The design is in your library for next time." : "") +
+      " Print its tag from the Wall when you want one.");
+    $("#abDone").style.display = ""; abShot = null; abNote = ""; $("#abShotPrev").innerHTML = "";
     if($("#cabModel").value === "_design"){ des.blocks = []; des.sel = null; desKeep(); }
     $("#cabId").value = ""; $("#cabLabel").value = ""; $("#cabLayout").value = "";
     $("#cabUrl").value = ""; $("#cabPhoto").value = ""; $("#cabPreview").innerHTML = "";
     loadCabinets(); loadBins();
   } else setMsg($("#cabMsg"), false, (r && r.error) || "not added");
 };
+
+// ── add new storage ──────────────────────────────────────────────────────────
+// One door for every way of saying what a cabinet is, on the phone and on a desktop: a
+// photo taken now, a purchase it can be matched to, rows by columns, drawn to size, one
+// like a design already saved, or a single tote. Every path ends in the same form and
+// the same server check; nothing is created before the green button.
+let cabIds = [], abShot = null, abNote = "";
+const abShow = which => ["abPick", "abOrders", "abGrid", "abForm"].forEach(id =>
+  $("#" + id).style.display = id === which ? "" : "none");
+function abNextId(letter, pad){
+  let n = 0;
+  cabIds.forEach(id => { const m = new RegExp("^" + letter + "0*(\\d+)$").exec(id); if(m) n = Math.max(n, +m[1]); });
+  return letter + String(n + 1).padStart(pad, "0");
+}
+function abTiles(){
+  const t = (how, ic, name, say) => `<button class="abTile" data-how="${esc(how)}">
+      <div class="ic">${ic}</div>${esc(name)}<span>${esc(say)}</span></button>`;
+  $("#abTiles").innerHTML =
+    t("camera", "📷", "Take a photo", "Point the camera at the front. The drawers are counted for you to check.") +
+    t("orders", "🛒", "Find it in my orders", "Match it to something you bought and read the layout from its listing.") +
+    t("grid", "▦", "Rows × columns", "Drag out a grid, like inserting a table.") +
+    t("draw", "✏️", "Draw it to size", "Enter the cabinet size, then drag drawer and bin sizes onto it.") +
+    t("picture", "🖼", "A picture or a link", "Use a product picture you have, or paste the product link.") +
+    t("single", "📦", "One bin or tote", "A single container with no drawers inside.") +
+    desLib.designs.map(d => t("design:" + d.id, "⧉", "Another " + d.name,
+      d.drawers + " drawers, from your saved designs. One tap.")).join("");
+  $("#abTiles").querySelectorAll(".abTile").forEach(b => b.onclick = ()=> abGo(b.dataset.how));
+}
+async function abOpen(){
+  $("#addBox").classList.add("on");
+  abShot = null; abNote = ""; $("#abShotPrev").innerHTML = ""; $("#abDone").style.display = "none";
+  setMsg($("#cabMsg"), true, "");
+  abShow("abPick");
+  await loadCabinets();
+  abTiles();
+}
+function abClose(){ $("#addBox").classList.remove("on"); }
+function abForm(model, title){
+  $("#abTitle").textContent = title;
+  $("#cabModel").value = model; $("#cabModel").onchange();
+  $("#cabId").value = model === "_single" ? abNextId("T", 2) : abNextId("C", 1);
+  $("#abDone").style.display = "none";
+  abShow("abForm");
+  if(model === "_design") desRender();
+}
+function abGo(how){
+  $("#cabAiSrc").style.display = "";
+  if(how === "camera"){
+    abForm("_ai", "Add from a photo");
+    $("#cabCamIn").click();          // inside the tap, or a phone will not open the camera
+  } else if(how === "picture") abForm("_ai", "Add from a picture or a link");
+  else if(how === "draw") abForm("_design", "Draw it to size");
+  else if(how === "single") abForm("_single", "Add one bin or tote");
+  else if(how === "grid"){ $("#abTitle").textContent = "Rows × columns"; abShow("abGrid"); abGridDraw(6, 4); }
+  else if(how === "orders"){ $("#abTitle").textContent = "Find it in my orders"; abShow("abOrders"); abOrders(""); }
+  else if(how.startsWith("design:")){
+    const d = desLib.designs.find(x => "design:" + x.id === how);
+    abForm(how.slice(7), "Another " + (d ? d.name : "saved design"));
+  }
+}
+// The photo, from the device's own camera. Read straight away: the point of taking it.
+$("#cabCam").onclick = ()=> $("#cabCamIn").click();
+$("#cabCamIn").onchange = ()=>{
+  const f = $("#cabCamIn").files[0];
+  if(!f) return;
+  abShot = f; $("#cabPhoto").value = "";
+  $("#abShotPrev").innerHTML = `<img alt="the photo you took" src="${URL.createObjectURL(f)}">`;
+  $("#cabRead").click();
+};
+$("#cabPhoto").addEventListener("change", ()=>{ abShot = null; $("#abShotPrev").innerHTML = ""; });
+
+// Orders. An empty history is said as that, with the way to load one; it is not "no match".
+let abOrdSeq = 0;
+async function abOrders(text){
+  const my = ++abOrdSeq;
+  setMsg($("#abOrdMsg"), true, "Looking…");
+  const d = await j("/api/storage_purchases?q=" + encodeURIComponent(text || ""));
+  if(my !== abOrdSeq) return;
+  const list = $("#abOrdList");
+  if(!d || !d.ok){ list.innerHTML = ""; setMsg($("#abOrdMsg"), false, (d && d.error) || "could not read your orders"); return; }
+  if(!d.orders_loaded){
+    list.innerHTML = `<button class="ghost" id="abOrdLoad">Load my order history</button>
+      <button class="ghost" id="abOrdCam">📷 Take a photo instead</button>`;
+    setMsg($("#abOrdMsg"), false, "No order history is loaded yet, so there is nothing to match against.");
+    $("#abOrdLoad").onclick = ()=>{ abClose(); showView("settings");
+      const a = $("#amzFile"); if(a) a.scrollIntoView({behavior: "smooth", block: "center"}); };
+    $("#abOrdCam").onclick = ()=> abGo("camera");
+    return;
+  }
+  setMsg($("#abOrdMsg"), true, d.count
+    ? (text ? `${d.count} of your purchases match` : `${d.count} purchases look like storage`) +
+      (d.count > d.purchases.length ? `, showing the newest ${d.purchases.length}` : "") + ". Tap the one you are adding."
+    : (text ? "Nothing you bought matches that." : "Nothing you bought looks like storage. Search above, or go back and take a photo."));
+  list.innerHTML = d.purchases.map((p, i) => `<button class="ghost abOrd" data-i="${i}"
+      style="text-align:left;display:block;width:100%;margin-top:6px;padding:9px 11px;line-height:1.35">
+      <b>${esc(p.description || "")}</b>
+      <div class="s" style="margin-top:3px">${esc(p.order_date || "date unknown")} · ${esc(p.vendor || "")}${
+        p.qty > 1 ? " · bought " + Math.round(p.qty) : ""}</div></button>`).join("");
+  list.querySelectorAll(".abOrd").forEach(b => b.onclick = ()=>{
+    const p = d.purchases[+b.dataset.i];
+    abForm("_ai", "Add from your order");
+    abNote = ("from order " + (p.order_no || "") + ": " + (p.description || "")).slice(0, 140);
+    $("#cabLabel").value = (p.description || "").split(/[,|(–-]/)[0].trim().slice(0, 48);
+    if(p.url && p.url_exact){
+      $("#cabUrl").value = p.url;
+      $("#cabRead").click();
+    } else setMsg($("#cabMsg"), true, "Matched to that purchase. It has no listing link on file, so take a photo of the front and the drawers are counted from that.");
+  });
+}
+let abOrdT;
+$("#abOrdQ").oninput = ()=>{ clearTimeout(abOrdT); abOrdT = setTimeout(()=> abOrders($("#abOrdQ").value.trim()), 350); };
+
+// Rows by columns, picked the way a table is inserted: drag from the corner.
+let abG = {c: 6, r: 4};
+function abGridDraw(c, r){
+  abG = {c: Math.max(1, Math.min(30, Math.round(c) || 1)), r: Math.max(1, Math.min(40, Math.round(r) || 1))};
+  const box = $("#abGridCells");
+  if(!box.children.length){
+    let h = "";
+    for(let y = 1; y <= 12; y++) for(let x = 1; x <= 12; x++) h += `<div data-c="${x}" data-r="${y}"></div>`;
+    box.innerHTML = h;
+    const at = e => { const el = document.elementFromPoint(e.clientX, e.clientY);
+      if(el && el.dataset && el.dataset.c && el.parentNode === box) abGridDraw(+el.dataset.c, +el.dataset.r); };
+    let down = false;
+    box.addEventListener("pointerdown", e => { down = true; at(e); e.preventDefault(); });
+    box.addEventListener("pointermove", e => { if(down) at(e); });
+    window.addEventListener("pointerup", ()=>{ down = false; });
+  }
+  [...box.children].forEach(d => d.classList.toggle("on", +d.dataset.c <= abG.c && +d.dataset.r <= abG.r));
+  $("#abGridC").value = abG.c; $("#abGridR").value = abG.r;
+  $("#abGridSay").innerHTML = `<b>${abG.c} across × ${abG.r} down = ${abG.c * abG.r} drawers</b>`;
+}
+$("#abGridC").oninput = $("#abGridR").oninput = ()=> abGridDraw($("#abGridC").value, $("#abGridR").value);
+function abGridRows(c, r){ return Array.from({length: r}, ()=> c + " small").join("\n"); }
+$("#abGridUse").onclick = ()=>{
+  abForm("_ai", `${abG.c} × ${abG.r} grid`);
+  $("#cabAiSrc").style.display = "none";
+  $("#cabLayout").value = abGridRows(abG.c, abG.r);
+  lastAiBlocks = null; $("#cabToDes").style.display = "none";
+  drawLayoutPreview();
+  setMsg($("#cabMsg"), true, "Every row has the same drawers. Change any line if a row is different (for example \"3 large\"), then tap the green button.");
+};
+$("#addBox").querySelectorAll("[data-abback]").forEach(b => b.onclick = ()=>{
+  $("#abTitle").textContent = "Add new storage"; abShow("abPick"); });
+$("#abClose").onclick = abClose;
+$("#abDone").onclick = ()=>{ abClose(); showView("wall"); };
+["setAddBtn", "wallAddBtn", "stowAddBtn"].forEach(id => { const b = $("#" + id); if(b) b.onclick = abOpen; });
+// The form lives in the sheet. It is written in Settings' markup and moved once, so the
+// designer and the row editor keep the ids the rest of the page already uses.
+(()=>{ const slot = $("#abFormSlot"), src = $("#cabFormSrc");
+       if(slot && src) while(src.firstChild) slot.appendChild(src.firstChild); })();
 
 let amzText = null;
 $("#amzFile").onchange = async ()=>{

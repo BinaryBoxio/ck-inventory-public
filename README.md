@@ -43,12 +43,14 @@ parts can use it.
   stands** and add labelled areas ("North wall", "Under the bench"). A drawer then says
   which room and which wall, and one tap shows its cabinet on the map. The scan is
   flattened on your phone; only the picture is saved.
-- **Cabinets, your own:** nothing is built in. **Draw a cabinet** in the designer: give
-  its size, add your drawer and bin sizes to a library, and drag them on (they snap to
-  the edges and each other; repeat one across a row in a tap). Or start **from a photo
-  or a product link** (the AI counts the drawers, you fix it in the designer), or just
-  give a number of drawers. Save a design and the next cabinet like it is one tap. Each
-  cabinet gets a tappable map drawn at its real proportions.
+- **Cabinets, your own:** nothing is built in. **Add new storage** (on the Wall, on Stow
+  and in Settings, phone or desktop) offers every way in: **take a photo** with the
+  device's camera and the AI counts the drawers for you to check; **find it in your
+  orders** and it reads the layout from the listing; **rows x columns**, dragged out
+  like inserting a table; **draw it to size** in the designer (give the cabinet size,
+  add your drawer and bin sizes to a library, drag them on, they snap to the edges and
+  each other); or **one bin or tote** with no drawers. Save a design and the next
+  cabinet like it is one tap. Each cabinet gets a tappable map at its real proportions.
 - **Labels:** drawer tags for Zebra-style label printers (ZPL over raw TCP port 9100),
   or printable label sheets for any printer (`service/make_labels.py`).
 - **Stock:** counts, "used some", low-stock warnings (your own minimum, or learned from

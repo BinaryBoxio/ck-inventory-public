@@ -302,6 +302,38 @@ def main():
         r = call("/api/place", {"action": "pins", "id": bench, "pins": []})
         check("a deleted map cannot be written to", not r.get("ok"), r)
 
+        # add new storage: one tote, and the purchases it can be matched to
+        sp = call("/api/storage_purchases")
+        check("no order history is said as that, not as nothing matching",
+              sp.get("ok") and sp.get("orders_loaded") == 0 and sp.get("purchases") == [], sp)
+        st0 = call("/api/stats")
+        r = call("/api/cabinet", {"id": "T91", "single": True, "kind": "tote", "label": "Black tote", "dry_run": True})
+        check("a tote can be checked first, and that creates nothing",
+              r.get("ok") and r.get("dry_run") and r.get("single") and call("/api/stats") == st0, r)
+        r = call("/api/cabinet", {"id": "T91", "single": True, "kind": "tote", "label": "Black tote"})
+        d = call("/api/drawer?id=T91")
+        check("one tote is added as one container with no drawers",
+              r.get("ok") and r.get("single") and r.get("drawers") == 0 and d.get("found"), [r, d])
+        bl = call("/api/bins")
+        check("it is listed with the cabinets and has no drawers of its own",
+              any(x["id"] == "T91" for x in bl["cabinets"])
+              and not any(x["parent_bin_id"] == "T91" for x in bl["drawers"]), bl["cabinets"])
+        r = call("/api/cabinet", {"id": "T91", "single": True, "kind": "tote"})
+        check("refused: an id already in use", r.get("ok") is False and "in use" in r.get("error", ""), r)
+        r = call("/api/cabinet", {"id": "T92", "single": True, "kind": "shed"})
+        check("refused: a single container that is not a tote, box or bin",
+              r.get("ok") is False and call("/api/drawer?id=T92").get("found") is not True, r)
+        r = call("/api/cabinet", {"id": "G1", "layout_text": "6 small\n6 small\n3 large",
+                                  "label": "Grid test", "save_design": "Grid test",
+                                  "source_note": "from order TEST-9: a cabinet"})
+        lib = call("/api/library")
+        check("rows by columns makes the drawers and keeps the design for next time",
+              r.get("ok") and r.get("drawers") == 15 and r.get("saved_design")
+              and any(x["name"] == "Grid test" and x["drawers"] == 15 for x in lib["designs"]), [r, lib.get("designs")])
+        r = call("/api/cabinet", {"id": "G2", "model": r.get("saved_design")})
+        check("the next one like it is one tap from the saved design",
+              r.get("ok") and r.get("drawers") == 15, r)
+
         # Amazon CSV
         csv_text = ("Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name\n"
                     "Amazon.com,TEST-1001,2026-01-05T10:00:00Z,USD,12.99,B0TESTAAA1,2,Closed,M3 heat-set inserts 100 pcs\n"
@@ -318,6 +350,28 @@ def main():
         rp = call("/api/recent_purchases?days=100000")
         check("imported purchases offered after a scan",
               any("heat-set" in (p.get("description") or "") for p in rp.get("purchases", [])), rp)
+
+        # add new storage: match it to a purchase
+        sp = call("/api/storage_purchases")
+        check("with orders loaded and none of them storage, the list is empty and says orders exist",
+              sp.get("orders_loaded") == 2 and sp.get("count") == 0, sp)
+        more = ("Website,Order ID,Order Date,Currency,Unit Price,ASIN,Quantity,Order Status,Product Name\n"
+                "Amazon.com,TEST-2001,2026-03-01T10:00:00Z,USD,39.99,B0TESTCAB1,2,Closed,Hardware Storage Cabinet with 44 Drawers\n"
+                "Amazon.com,TEST-2001,2026-03-01T10:00:00Z,USD,9.99,B0TESTCAB2,1,Closed,Robin Cabin Binder\n")
+        call("/api/import_amazon_csv", {"csv": more})
+        sp = call("/api/storage_purchases")
+        got = [p["description"] for p in sp.get("purchases", [])]
+        check("a storage purchase is offered, with its listing link; a near-miss word is not",
+              got == ["Hardware Storage Cabinet with 44 Drawers"]
+              and sp["purchases"][0].get("url_exact") and "B0TESTCAB1" in (sp["purchases"][0].get("url") or ""), sp)
+        sp = call("/api/storage_purchases?q=filament")
+        check("searching looks through every purchase, not only storage",
+              [p["description"] for p in sp.get("purchases", [])] == ["PLA filament 1kg"], sp)
+        page0 = (tmp / "service" / "pwa" / "index.html").read_text(encoding="utf-8")
+        check("the page has the add-storage sheet, three ways in, and the device camera",
+              'id="addBox"' in page0 and all(('id="%s"' % b) in page0 for b in
+                                             ("setAddBtn", "wallAddBtn", "stowAddBtn"))
+              and 'id="cabCamIn" type="file" accept="image/*" capture="environment"' in page0, None)
 
         # the count, filled for you: from the order a scan is paired with
         hs = [p for p in rp.get("purchases", []) if "heat-set" in (p.get("description") or "")]
